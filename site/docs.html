@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Truebore docs. Every setting of a virtual barrel</title>
+    <meta
+      name="description"
+      content="A walk through all 38 settings of a Truebore barrel, with live pictures of what each one does, and how to use the command, the Rust library, the web API and the MCP server."
+    />
+    <meta property="og:title" content="Every setting of a virtual barrel" />
+    <meta property="og:image" content="https://erichare.github.io/truebore/preview.jpg" />
+    <link rel="icon" href="icon.svg" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono&family=Inter:wght@400;600&family=Newsreader:opsz,wght@6..72,500;6..72,600&display=swap"
+    />
+    <link rel="stylesheet" href="docs/docs.css" />
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="./"><img src="icon.svg" alt="" width="36" height="36" />Truebore</a>
+      <nav aria-label="Site">
+        <a href="./">Open the tool</a>
+        <a href="api/truebore/">Rust reference</a>
+        <a href="https://github.com/erichare/truebore">GitHub</a>
+        <a href="https://verity.codes">Verity</a>
+      </nav>
+    </header>
+    <div class="layout">
+      <nav id="contents" aria-label="On this page">
+        <a href="#start">Start</a>
+        <a href="#bullet">How a bullet is made</a>
+        <div id="index"></div>
+        <a href="#shape">Measured shape</a>
+        <a href="#library">Rust library</a>
+        <a href="#web-api">Web API</a>
+        <a href="#mcp">MCP server</a>
+        <a href="#trust">What to trust</a>
+      </nav>
+      <main>
+        <h1>Every setting of a virtual barrel</h1>
+        <p class="lead">
+          A Truebore barrel is described by 38 numbers. This page shows what each one does to the marks on a
+          bullet. The pictures are made in your browser as you scroll, and each slider makes a new one.
+        </p>
+
+        <section id="start">
+          <h2>Start</h2>
+          <pre><code>cargo install --git https://github.com/erichare/truebore truebore-cli
+truebore fire --out bullets --barrels 2 --shots 3</code></pre>
+          <p>
+            The first line installs the <code>truebore</code> command and needs
+            <a href="https://rustup.rs">Rust</a>. The second makes two barrels, fires each one three times,
+            and writes 36 land scans as X3P files. The file <code>bullets/lands.csv</code> says which barrel
+            land made each scan. The same seed always gives the same bullets, and <code>--seed</code> changes
+            it.
+          </p>
+          <pre><code>truebore fire --out worn --set mark_height=0.4 --set shot_variation=2
+truebore parameters</code></pre>
+          <p>
+            Any setting on this page can be changed by name with <code>--set</code>. The second command prints
+            them all with their ranges.
+          </p>
+        </section>
+
+        <section id="bullet">
+          <h2>How a bullet is made</h2>
+          <ol>
+            <li>
+              <b>The bore.</b> Each of the six lands gets a pattern of lines from the rifling tool, with pits
+              and tears in the steel. Part of the pattern belongs to the tool, so the next barrels share it.
+            </li>
+            <li>
+              <b>The shot.</b> The lands press those lines into the bullet. Every shot adds marks of its own
+              from fouling, slip and uneven pressure.
+            </li>
+            <li>
+              <b>The contact.</b> The barrel touches only part of each scanned area. Beyond that line the
+              bullet keeps its own rough skin.
+            </li>
+            <li><b>The base.</b> The bottom of the scan runs off the ragged base of the bullet.</li>
+            <li>
+              <b>The scan.</b> The scanner adds noise, loses points, and picks up dirt. Each scan sits at a
+              slightly different angle and scale.
+            </li>
+          </ol>
+          <p>
+            A new barrel takes all 38 numbers together from one of 741 recipes fitted to real scans. The
+            settings stay in realistic combinations that way.
+          </p>
+        </section>
+
+        <section id="settings" aria-live="off">
+          <p class="note">
+            In the sections below every setting starts at its middle fitted value, and only the one shown
+            changes. A few need another setting moved to be seen, and those say so. The barrel and the shot
+            stay the same, so any difference in the pictures comes from that setting. Dark and light show
+            slopes, as if lit from the left. Each land is about 1.9 mm wide and 0.66 mm tall, with the base of
+            the bullet at the bottom.
+          </p>
+          <p id="loading">Loading the simulator.</p>
+        </section>
+
+        <section id="shape">
+          <h2>Measured shape</h2>
+          <p>
+            Seven more numbers give each land its overall form. They are not settings. Every barrel draws them
+            from measurements of real guns, then each land and each scan varies a little around them.
+          </p>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Trait</th>
+                  <th>What it is</th>
+                  <th>Middle</th>
+                  <th>Two-thirds of guns</th>
+                </tr>
+              </thead>
+              <tbody id="traits"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="library">
+          <h2>Rust library</h2>
+          <pre><code>cargo add truebore --git https://github.com/erichare/truebore</code></pre>
+          <pre><code>use truebore::Barrel;
+
+let barrel = Barrel::new(2026, 0);
+let first = barrel.fire(0);
+let second = barrel.fire(1);
+
+let result = first.signature().compare(&amp;second.signature());
+println!("{:.2} at rotation {}", result.similarity, result.rotation);
+
+std::fs::write("land.x3p", first.lands[0].to_x3p("My first land.")?)?;</code></pre>
+          <p>
+            A barrel is named by a seed and a number, and a bullet by its shot. Nothing is stored between
+            calls. The <a href="api/truebore/">Rust reference</a> covers every type. To change settings, start
+            from <code>Recipe::typical()</code> and pass the result to <code>Barrel::with_recipe</code>.
+          </p>
+        </section>
+
+        <section id="web-api">
+          <h2>Web API</h2>
+          <pre><code>truebore serve
+curl 'http://127.0.0.1:8787/v1/bullets/2026/0/0?mark_height=2'</code></pre>
+          <p>
+            The server runs on your own computer and listens on port 8787. The three numbers in an address are
+            the seed, the barrel and the shot. Add any setting to the end of the address to change it.
+          </p>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Address</th>
+                  <th>What it returns</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>GET /v1/parameters</code></td>
+                  <td>Every setting with its range, unit and effect</td>
+                </tr>
+                <tr>
+                  <td><code>GET /v1/barrels/{seed}/{barrel}</code></td>
+                  <td>The recipe and land widths of a barrel</td>
+                </tr>
+                <tr>
+                  <td><code>GET /v1/bullets/{seed}/{barrel}/{shot}</code></td>
+                  <td>Measurements of the six lands</td>
+                </tr>
+                <tr>
+                  <td><code>GET …/{shot}/image.png</code></td>
+                  <td>A picture of the six lands</td>
+                </tr>
+                <tr>
+                  <td><code>GET …/{shot}/lands/{land}</code></td>
+                  <td>Heights of one land in micrometers</td>
+                </tr>
+                <tr>
+                  <td><code>GET …/{shot}/lands/{land}/scan.x3p</code></td>
+                  <td>The same land as an X3P file</td>
+                </tr>
+                <tr>
+                  <td><code>POST /v1/compare</code></td>
+                  <td>Similarity of two bullets, with the true answer</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <pre><code>curl http://127.0.0.1:8787/v1/compare -H 'content-type: application/json' \
+  -d '{"first":{"seed":2026,"barrel":0,"shot":0},"second":{"seed":2026,"barrel":0,"shot":1}}'</code></pre>
+        </section>
+
+        <section id="mcp">
+          <h2>MCP server</h2>
+          <pre><code>claude mcp add truebore -- truebore mcp</code></pre>
+          <p>
+            MCP is the protocol that lets an assistant use outside tools. This line adds Truebore to Claude
+            Code. Other assistants need the same command, <code>truebore mcp</code>. You can then ask for a
+            barrel with deep marks, see the six lands of a bullet it fires, and ask how alike two bullets are.
+          </p>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tool</th>
+                  <th>What it does</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>list_settings</code></td>
+                  <td>Lists the 38 settings and what each one does</td>
+                </tr>
+                <tr>
+                  <td><code>make_barrel</code></td>
+                  <td>Makes a barrel and returns its recipe</td>
+                </tr>
+                <tr>
+                  <td><code>fire_bullet</code></td>
+                  <td>Fires it and returns a picture with measurements</td>
+                </tr>
+                <tr>
+                  <td><code>compare_bullets</code></td>
+                  <td>Compares two bullets and gives the true answer</td>
+                </tr>
+                <tr>
+                  <td><code>save_scans</code></td>
+                  <td>Writes six X3P files to a new folder on your computer</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section id="trust">
+          <h2>What to trust</h2>
+          <p>
+            Use Truebore to teach, to test software, and to try ideas before spending scanner time. Do not use
+            it to estimate error rates for real evidence.
+          </p>
+          <ul>
+            <li>
+              The settings were fitted to scans of test fires from 247 Beretta 92 barrels. Other guns, other
+              ammunition and other scanners may look different.
+            </li>
+            <li>
+              The simulator passed every realism check on the barrels it was fitted to. On barrels it had
+              never seen, it missed two of them. Virtual bullets were somewhat harder to match than real ones,
+              and different virtual guns looked less alike than different real ones.
+            </li>
+            <li>
+              The similarity score is a plain correlation. It is not a likelihood ratio and has no error rate
+              behind it. <a href="https://verity.codes">Verity</a> does that work on real scans.
+            </li>
+            <li>Every exported file says SIMULATED in its name or its metadata. Please leave that in.</li>
+          </ul>
+        </section>
+      </main>
+    </div>
+    <footer>
+      <p>
+        Truebore is open source under the MIT or Apache 2.0 license. It is a companion to
+        <a href="https://verity.codes">Verity</a>.
+      </p>
+    </footer>
+    <script type="module" src="docs/docs.js"></script>
+  </body>
+</html>

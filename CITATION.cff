@@ -1,0 +1,20 @@
+cff-version: 1.2.0
+message: "If you use Truebore, please cite it as below."
+title: "Truebore: virtual rifled barrels and simulated bullet scans with known ground truth"
+type: software
+authors:
+  - family-names: Hare
+    given-names: Eric
+version: 0.1.0
+date-released: 2026-12-22
+license:
+  - MIT
+  - Apache-2.0
+repository-code: "https://github.com/erichare/truebore"
+url: "https://erichare.github.io/truebore/"
+keywords:
+  - forensic science
+  - simulation
+  - surface metrology
+  - X3P
+  - firearms and toolmarks

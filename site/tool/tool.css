@@ -1,0 +1,485 @@
+:root {
+  color-scheme: dark;
+  --ink: #f4f1ea;
+  --muted: #c2cbd8;
+  --line: #e8e2d42e;
+  --first: #a4c6ec;
+  --second: #dfb374;
+  --gap: 16px;
+}
+* {
+  box-sizing: border-box;
+  min-width: 0;
+}
+html,
+body {
+  height: 100%;
+}
+body {
+  margin: 0;
+  background: #070d16;
+  color: var(--ink);
+  font:
+    15px/1.5 Inter,
+    "Helvetica Neue",
+    Arial,
+    sans-serif;
+  overflow: hidden;
+}
+h1,
+h2 {
+  font-family: Newsreader, Georgia, serif;
+  font-weight: 600;
+  line-height: 1.1;
+  margin: 0;
+  letter-spacing: -0.012em;
+  text-wrap: balance;
+}
+h1 {
+  font-size: 25px;
+}
+h2 {
+  font-size: 27px;
+}
+p {
+  margin: 0;
+}
+#gl {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  outline-offset: -6px;
+}
+#gl:active {
+  cursor: grabbing;
+}
+/* the scene itself draws the glass under these boxes, bent and frosted; see CF */
+.glass {
+  position: fixed;
+  border-radius: 26px;
+}
+.flat .glass {
+  background: #12243a;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: #12243a;
+  }
+}
+#top {
+  left: var(--gap);
+  top: var(--gap);
+  width: 330px;
+  padding: 13px 22px 14px;
+}
+.sim {
+  font-size: 13px;
+  font-weight: 600;
+  color: #dfb374;
+}
+#tabs {
+  right: var(--gap);
+  top: var(--gap);
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+}
+#cap {
+  margin-top: 9px;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+#cap small {
+  display: block;
+  margin-top: 3px;
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--muted);
+}
+#dock {
+  left: var(--gap);
+  right: var(--gap);
+  bottom: var(--gap);
+  width: fit-content;
+  max-width: min(1120px, calc(100vw - 2 * var(--gap)));
+  margin-inline: auto;
+  padding: 14px 16px 12px;
+  display: grid;
+  gap: 10px;
+  max-height: 52dvh;
+  overflow: auto;
+  scrollbar-width: none;
+  transition:
+    right 0.55s cubic-bezier(0.3, 0.9, 0.3, 1),
+    max-width 0.55s cubic-bezier(0.3, 0.9, 0.3, 1);
+}
+#side {
+  right: var(--gap);
+  top: 80px;
+  bottom: var(--gap);
+  width: clamp(360px, 31vw, 480px);
+  transition:
+    transform 0.55s cubic-bezier(0.3, 0.9, 0.3, 1),
+    visibility 0.55s;
+}
+#side > div {
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 22px 22px 26px;
+  display: grid;
+  grid-auto-rows: max-content;
+  gap: 16px;
+  align-content: start;
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff45 transparent;
+  border-radius: inherit;
+}
+#side > div[hidden] {
+  display: none;
+}
+body:not(.open) #side {
+  transform: translateX(calc(100% + 60px));
+  visibility: hidden;
+}
+@media (min-width: 1000px) {
+  .open #dock {
+    right: calc(clamp(360px, 31vw, 480px) + 2 * var(--gap));
+    max-width: min(1120px, calc(100vw - clamp(360px, 31vw, 480px) - 3 * var(--gap)));
+  }
+}
+@media (max-width: 999px) {
+  .open #dock {
+    transform: translateY(120vh);
+    visibility: hidden;
+  }
+}
+@media (max-width: 760px) {
+  :root {
+    --gap: 10px;
+  }
+  #top {
+    width: auto;
+    right: var(--gap);
+    top: 76px;
+    padding: 9px 16px 10px;
+  }
+  h1 {
+    font-size: 17px;
+  }
+  #top,
+  #dock {
+    transition: transform 0.35s;
+  }
+  .open #top {
+    transform: translateY(-120vh);
+    visibility: hidden;
+  }
+  .sim {
+    font-size: 12px;
+  }
+  #cap {
+    margin-top: 6px;
+    padding-top: 6px;
+    font-size: 16px;
+  }
+  #cap small {
+    font-size: 13px;
+  }
+  #side {
+    width: auto;
+    left: var(--gap);
+  }
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  align-items: center;
+}
+button,
+select {
+  font: inherit;
+  font-weight: 600;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 22px;
+  border: 0;
+  color: inherit;
+  cursor: pointer;
+  background: #ffffff1c;
+  box-shadow:
+    inset 0 1px 0 #ffffff3d,
+    inset 0 0 0 1px #ffffff17;
+  transition:
+    background 0.2s,
+    transform 0.2s;
+}
+button:hover:not(:disabled) {
+  background: #ffffff33;
+}
+button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+select option {
+  background: #12243a;
+}
+button.go {
+  background: linear-gradient(#dfb978f2, #b1873fe6);
+  color: #16100a;
+  box-shadow:
+    inset 0 1px 0 #f7e3bd,
+    0 4px 22px #a9803e55;
+  padding-inline: 22px;
+}
+button.go:hover:not(:disabled) {
+  background: linear-gradient(#ebca90, #c0954b);
+}
+button.make {
+  background: linear-gradient(#fffdf8f2, #e8e2d4e6);
+  color: #0e2a47;
+  padding-inline: 22px;
+}
+button.make:hover:not(:disabled) {
+  background: #fff;
+}
+#tabs button {
+  background: none;
+  box-shadow: none;
+}
+#tabs button:hover {
+  background: #ffffff1c;
+}
+button[aria-pressed="true"],
+#tabs button[aria-expanded="true"] {
+  background: #f4f1eae6;
+  color: #0e2a47;
+  box-shadow: none;
+}
+.seg {
+  display: flex;
+  gap: 2px;
+  padding: 0;
+  border-radius: 22px;
+  background: #ffffff12;
+}
+.seg button {
+  background: none;
+  box-shadow: none;
+}
+.seg button[aria-pressed="true"] {
+  background: #f4f1eae6;
+}
+:focus-visible {
+  outline: 3px solid #dfb374;
+  outline-offset: 2px;
+}
+label.sl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+}
+input[type="range"] {
+  width: 104px;
+  accent-color: #c9a063;
+  height: 44px;
+}
+.lands {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.lands button {
+  padding: 0;
+  min-height: 0;
+  border-radius: 12px;
+  background: none;
+  box-shadow: none;
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.lands button:hover:not(:disabled) {
+  background: none;
+  color: #fff;
+}
+.lands button:disabled {
+  opacity: 1;
+}
+.lands canvas {
+  display: block;
+  width: 100%;
+  height: clamp(44px, 8vh, 76px);
+  border-radius: 12px;
+  margin-bottom: 3px;
+  opacity: 0.92;
+}
+.lands button[aria-pressed="true"] {
+  background: none;
+  color: #fff;
+  font-weight: 600;
+}
+.lands button[aria-pressed="true"] canvas {
+  outline: 2px solid var(--first);
+  outline-offset: 2px;
+}
+@media (max-width: 760px) {
+  label.sl {
+    white-space: nowrap;
+  }
+  input[type="range"] {
+    width: 76px;
+  }
+  .lands {
+    grid-template-columns: repeat(6, 112px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+.scope {
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #0c1420;
+}
+.scope canvas {
+  display: block;
+  width: 100%;
+  height: clamp(180px, 30vh, 300px);
+  cursor: ns-resize;
+  touch-action: none;
+}
+.scope span {
+  position: absolute;
+  left: 10px;
+  background: #0c1420cc;
+  color: #fff;
+  font-size: 12.5px;
+  padding: 2px 9px;
+  border-radius: 9px;
+  pointer-events: none;
+}
+#ta {
+  top: 8px;
+}
+#tb {
+  bottom: 8px;
+}
+#sig {
+  width: 100%;
+  height: 120px;
+  display: block;
+}
+.score {
+  font:
+    600 60px/1 Newsreader,
+    Georgia,
+    serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+.bar {
+  height: 10px;
+  border-radius: 5px;
+  background: #ffffff24;
+  overflow: hidden;
+}
+.bar i {
+  display: block;
+  height: 100%;
+  background: var(--first);
+  transition: width 0.4s;
+}
+.truth {
+  font-weight: 600;
+}
+.muted {
+  color: var(--muted);
+}
+.small {
+  font-size: 13.5px;
+}
+.key b {
+  color: var(--first);
+}
+.key i {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--second);
+}
+#mx {
+  width: 100%;
+  aspect-ratio: 1;
+  display: block;
+  cursor: pointer;
+}
+ul {
+  margin: 0;
+  padding-left: 1.15em;
+}
+li + li {
+  margin-top: 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}
+#tabs button,
+#tabs a {
+  white-space: nowrap;
+}
+#tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 22px;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: none;
+}
+#tabs a:hover {
+  background: #ffffff1c;
+}
+#top h1 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#top img {
+  width: 34px;
+  height: 34px;
+}
+#about a,
+#top a {
+  color: var(--second);
+}
+#about b {
+  color: #fff;
+}
+@media (max-width: 760px) {
+  #tabs {
+    left: var(--gap);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #tabs button,
+  #tabs a {
+    padding-inline: 12px;
+  }
+}

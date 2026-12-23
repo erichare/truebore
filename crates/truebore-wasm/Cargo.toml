@@ -1,0 +1,20 @@
+[package]
+name = "truebore-wasm"
+description = "Truebore in the browser."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+serde_json.workspace = true
+truebore.workspace = true
+# Keep in step with the wasm-bindgen command in scripts/build-site.sh.
+wasm-bindgen = "=0.2.130"

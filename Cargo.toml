@@ -1,0 +1,25 @@
+# Truebore. One simulator, three ways in.
+#   crates/truebore       the library. Barrels, bullets, scans and comparison
+#   crates/truebore-cli   the `truebore` command, the web API and the MCP server
+#   crates/truebore-wasm  the same library in the browser, for the hosted tool
+[workspace]
+resolver = "2"
+members = ["crates/truebore", "crates/truebore-cli", "crates/truebore-wasm"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.89"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/erichare/truebore"
+homepage = "https://erichare.github.io/truebore/"
+authors = ["Eric Hare"]
+
+[workspace.dependencies]
+truebore = { path = "crates/truebore" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
