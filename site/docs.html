@@ -147,9 +147,9 @@ std::fs::write("land.x3p", first.lands[0].to_x3p("My first land.")?)?;</code></p
         <section id="web-api">
           <h2>Web API</h2>
           <pre><code>truebore serve
-curl 'http://127.0.0.1:8787/v1/bullets/2026/0/0?mark_height=2'</code></pre>
+curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'</code></pre>
           <p>
-            The server runs on your own computer and listens on port 8787. The three numbers in an address are
+            The server runs on your own computer and listens on port 8392. The three numbers in an address are
             the seed, the barrel and the shot. Add any setting to the end of the address to change it.
           </p>
           <div class="scroll">
@@ -192,7 +192,7 @@ curl 'http://127.0.0.1:8787/v1/bullets/2026/0/0?mark_height=2'</code></pre>
               </tbody>
             </table>
           </div>
-          <pre><code>curl http://127.0.0.1:8787/v1/compare -H 'content-type: application/json' \
+          <pre><code>curl http://127.0.0.1:8392/v1/compare -H 'content-type: application/json' \
   -d '{"first":{"seed":2026,"barrel":0,"shot":0},"second":{"seed":2026,"barrel":0,"shot":1}}'</code></pre>
         </section>
 

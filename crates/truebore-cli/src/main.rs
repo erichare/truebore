@@ -46,7 +46,7 @@ enum Command {
     /// Serve the web API
     Serve {
         /// Address to listen on
-        #[arg(long, default_value = "127.0.0.1:8787")]
+        #[arg(long, default_value = "127.0.0.1:8392")]
         addr: SocketAddr,
     },
     /// Run the MCP server on standard input and output, for Claude and other assistants

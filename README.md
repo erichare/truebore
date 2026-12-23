@@ -89,7 +89,7 @@ A barrel is named by a seed and a number, and a bullet by its shot. Everything f
 
 ```bash
 truebore serve
-curl 'http://127.0.0.1:8787/v1/bullets/2026/0/0?mark_height=2'
+curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'
 ```
 
 The server runs on your own computer. The numbers in an address are the seed, the barrel and the shot.
