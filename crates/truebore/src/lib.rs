@@ -49,6 +49,8 @@ mod gun;
 mod random;
 mod recipe;
 mod render;
+mod ribbon;
+mod scan;
 mod shape;
 mod x3p;
 
@@ -60,6 +62,7 @@ pub use grid::Grid;
 pub use gun::{Gun, Twist, GUNS};
 pub use recipe::{Group, Parameter, Recipe, RecipeError, Scale, PARAMETERS};
 pub use render::Image;
+pub use scan::{Scan, ScanError};
 pub use shape::{shape_traits, ShapeTrait};
 pub use verity_x3p::X3pError;
 

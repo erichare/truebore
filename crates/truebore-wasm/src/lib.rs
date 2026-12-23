@@ -116,6 +116,60 @@ impl Signature {
     pub fn similarity(&self, other: &Signature) -> Option<f64> {
         self.0.compare(&other.0).map(|c| c.similarity)
     }
+
+    /// The best comparison of two bullets as JSON, with the fit of every land of this bullet with every
+    /// land of the other in `fits`. The comparison is missing when the rifling differs.
+    pub fn compare(&self, other: &Signature) -> String {
+        json!({ "best": self.0.compare(&other.0), "fits": self.0.fits(&other.0) }).to_string()
+    }
+
+    /// The line pattern of one land. The middle value is the middle of the land.
+    pub fn line(&self, land: usize) -> Vec<f32> {
+        self.0.lines()[land].clone()
+    }
+}
+
+/// Land scans of one bullet that came from X3P files, in order around the bullet.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct Scans(Vec<truebore::Scan>);
+
+#[wasm_bindgen]
+impl Scans {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Scans {
+        Scans::default()
+    }
+
+    /// Adds a file. It holds one land, or a ribbon with every land of the bullet.
+    pub fn add(&mut self, file: &[u8]) -> Result<(), JsError> {
+        self.0.extend(truebore::Scan::read(file)?);
+        Ok(())
+    }
+
+    /// Turns the bullet end for end. A file does not say which end is the base.
+    pub fn turn(&mut self) {
+        self.0 = std::mem::take(&mut self.0).into_iter().rev().map(truebore::Scan::turned).collect();
+    }
+
+    /// Size, grooves, curve and origin of each land, as JSON.
+    pub fn about(&self) -> String {
+        let land = |s: &truebore::Scan| {
+            json!({ "rows": s.land.heights.rows, "cols": s.land.heights.cols, "edges": s.land.edges,
+                "radius": s.radius, "row_um": s.row_um, "simulated": s.simulated })
+        };
+        json!(self.0.iter().map(land).collect::<Vec<_>>()).to_string()
+    }
+
+    /// Heights of the lands, one after another, with each land's curve taken out.
+    pub fn heights(&self) -> Vec<f32> {
+        floats(self.0.iter().map(|s| s.land.flattened()))
+    }
+
+    /// What is needed to compare this bullet with others.
+    pub fn signature(&self) -> Signature {
+        Signature(truebore::Signature::of_scans(&self.0))
+    }
 }
 
 /// Bullets as one zip file, with their X3P scans, pictures and `lands.csv`. Join the pieces in order.

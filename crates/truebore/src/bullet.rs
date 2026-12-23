@@ -30,7 +30,7 @@ pub struct Bullet {
 impl Bullet {
     /// The average line pattern of each land, ready to compare with another bullet.
     pub fn signature(&self) -> Signature {
-        Signature::new(self.gun, self.lands.iter().map(Land::map))
+        Signature::new(Some(self.gun), self.lands.iter().map(Land::map))
     }
 
     /// How far to turn `other` so its lands line up with this bullet's, if one barrel fired both.
@@ -89,8 +89,13 @@ impl Land {
 
     /// The land between its grooves on a standard grid, with the curve and the finest noise removed.
     pub fn map(&self) -> Grid {
+        self.map_onto(self.heights.cols - MAP_MARGIN)
+    }
+
+    /// The same on a grid of any width, with the land in the middle.
+    pub(crate) fn map_onto(&self, map_cols: usize) -> Grid {
         let (left, right) = self.edges;
-        let (per_row, map_cols) = (self.heights.rows / MAP_ROWS, self.heights.cols - MAP_MARGIN);
+        let per_row = self.heights.rows / MAP_ROWS;
         let rows = Grid::from_fn(MAP_ROWS, right - left, |r, c| {
             median((0..per_row).map(|k| self.heights[(r * per_row + k, left + c)])).unwrap_or(f64::NAN)
         });
@@ -118,7 +123,7 @@ impl Land {
 }
 
 /// Blur along rows that skips lost points.
-fn blur_measured(grid: &Grid, width: f64) -> Grid {
+pub(crate) fn blur_measured(grid: &Grid, width: f64) -> Grid {
     let filled = Grid::from_fn(grid.rows, grid.cols, |r, c| if grid[(r, c)].is_finite() { grid[(r, c)] } else { 0.0 });
     let measured = Grid::from_fn(grid.rows, grid.cols, |r, c| f64::from(u8::from(grid[(r, c)].is_finite())));
     let (sum, weight) = (filled.blur_cols(width, Edge::Nearest), measured.blur_cols(width, Edge::Nearest));
@@ -133,7 +138,7 @@ fn blur_measured(grid: &Grid, width: f64) -> Grid {
 }
 
 /// The middle of the measured values, if there are any.
-fn median(values: impl Iterator<Item = f64>) -> Option<f64> {
+pub(crate) fn median(values: impl Iterator<Item = f64>) -> Option<f64> {
     let mut v: Vec<f64> = values.filter(|v| v.is_finite()).collect();
     v.sort_by(f64::total_cmp);
     let n = v.len();
@@ -141,7 +146,7 @@ fn median(values: impl Iterator<Item = f64>) -> Option<f64> {
 }
 
 /// Least squares fit of y = a + bx + cx².
-fn fit_parabola(points: impl Iterator<Item = (f64, f64)>) -> [f64; 3] {
+pub(crate) fn fit_parabola(points: impl Iterator<Item = (f64, f64)>) -> [f64; 3] {
     let mut m = [[0.0; 4]; 3];
     for (x, y) in points {
         let powers = [1.0, x, x * x];

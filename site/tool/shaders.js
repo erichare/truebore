@@ -58,7 +58,7 @@ in vec4 a,b,c;uniform mat4 V;uniform vec2 pr,res;out vec2 U;out vec4 K;out float
  if(b.w<.5){vec4 q=V*vec4(a.xyz-b.xyz,1.);if(p.w<.4||q.w<.4){gl_Position=vec4(9.);return;}vec2 d=(p.xy/p.w-q.xy/q.w)*res;d=length(d)>1e-3?normalize(d):vec2(1.,0.);float w=max(1.1,a.w*pr.y/p.w*res.y*.5);vec4 g=k.x>0.?p:q;g.xy+=vec2(-d.y,d.x)*k.y*w/res*2.*g.w;gl_Position=g;}
  else{p.xy+=k*a.w*pr;gl_Position=p;}}`,
 PF=HEAD+`in vec2 U;in vec4 K;in float Z,Y;flat in vec2 W;uniform float time;out vec4 o;void main(){float r=length(U),f;vec3 c=K.rgb;
- if(W.x<.5)f=pow(max(1.-abs(U.y),0.),2.)*(.35+.65*U.x*.5+.32);else if(W.x<1.5)f=exp(-5.*r*r)-.007;
+ if(W.x<.5)f=pow(max(1.-abs(U.y),0.),2.)*(W.x>.1?1.:.35+.65*U.x*.5+.32);else if(W.x<1.5)f=exp(-5.*r*r)-.007;
  else{float n=fbm(U*1.7+W.y*40.+vec2(0.,time*.5));f=smoothstep(.0,.55,n*1.5-r*.95+.12*(1.-r))*(1.-smoothstep(.75,1.,r));}
  f=max(f,0.)*K.a*smoothstep(-16.,-9.,Y);if(W.x>2.5){o=vec4(c*f,f);return;}o=vec4(c*f,f>.05?Z:6e4);}`,
 FV=`#version 300 es
@@ -71,9 +71,60 @@ BF=HEAD+`in vec2 U;uniform sampler2D A;uniform vec2 px;uniform float th,wd;out v
 CF=HEAD+COC+`in vec2 U;uniform sampler2D A,B,G,F;uniform vec2 res;uniform vec4 box[8];uniform float fade,time,blur,kick;out vec4 o;
 vec3 film(vec3 c){c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);return pow(c,vec3(1./2.2))*fade;}
 void main(){vec2 d=U-.5;vec4 a=texture(A,U);if(kick>0.){a.r=texture(A,U-d*kick*.012).r;a.b=texture(A,U+d*kick*.012).b;}vec4 b=texture(B,U);vec3 c=mix(a.rgb,b.rgb,blur*smoothstep(.5,1.4,max(coc(a.a),b.a*.9)));c=c+texture(G,U).rgb*.085;c*=1.05*(1.-1.1*dot(d,d));c=film(c);
- /* glass: under each panel the scene is frosted, darkened enough for white text, and bent at the rim like the edge of a lens */
- vec2 p=vec2(U.x,1.-U.y)*res;for(int i=0;i<4;i++){vec4 k=box[2*i];float r=box[2*i+1].x;if(k.z<=0.)continue;vec2 q=abs(p-k.xy)-k.zw+r;float s=length(max(q,0.))+min(max(q.x,q.y),0.)-r;c*=1.-.34*exp(-max(s,0.)/16.)*step(0.,s);float w=1.-smoothstep(-.7,.7,s);if(w<=0.)continue;
-  vec2 n=sign(p-k.xy)*(min(q.x,q.y)>0.?normalize(q):q.x>q.y?vec2(1.,0.):vec2(0.,1.));float t=clamp(1.+s/26.,0.,1.),e=t*t*t,l=dot(n,vec2(-.45,-.89));vec2 m=vec2(n.x,-n.y)*e/res,v=U-m*46.;
-  vec3 g=mix(texture(F,v).rgb,vec3(texture(A,v-m*7.).r,texture(A,v).g,texture(A,v+m*7.).b),e*.75);g=film(g);g=mix(vec3(.045,.075,.125),g/(1.+.9*g),.68)+.018*(1.-U.y);
-  g+=vec3(1.,.98,.93)*(smoothstep(-2.4,-.5,s)*(.13+.5*pow(max(l,0.),2.)+.24*pow(max(-l,0.),2.))+e*.05*(1.+l));c=mix(c,g,w);}
+ /* glass: under each panel the scene is frosted and darkened enough for white text, inside one thin even line */
+ vec2 p=vec2(U.x,1.-U.y)*res;for(int i=0;i<4;i++){vec4 k=box[2*i];float r=box[2*i+1].x;if(k.z<=0.)continue;vec2 q=abs(p-k.xy)-k.zw+r;float s=length(max(q,0.))+min(max(q.x,q.y),0.)-r,w=1.-smoothstep(-.7,.7,s);if(w<=0.)continue;
+  vec3 g=film(texture(F,U).rgb);g=mix(vec3(.045,.075,.125),g/(1.+.9*g),.54)+.13*smoothstep(-1.7,-.7,s);c=mix(c,g,w);}
  o=vec4(c+(h1(U*vec2(1531.,977.)+fract(time))-.5)*.018,1.);}`;
+// The comparison microscope. One bullet is drawn at a time, land by land, and ends at the hairline.
+// Every place on it is worked out from two numbers: how far across a land and its groove, and how far
+// from the hairline. Heights come from the scan.
+const FORM=`precision highp sampler2DArray;uniform sampler2DArray H;uniform float side,rl,rg,lean,tall,stretch,sec,at,top,end;uniform vec4 land,next,scan;uniform vec2 dims;uniform float apart;
+/* dims: columns and rows of the texture. land: layer, first column, last column, middle. next: the same for the land after it. scan: rows, columns, row at the hairline, row size in mm */
+const float EDGE=.03,MM=.004;
+float low(float h){return 4.*asinh(h*.25);}
+vec2 raw(float l,vec2 cr,float lod){return textureLod(H,vec3((cr+.5)/dims,l),lod).rg;}
+float turn(float c,vec4 k){return(c-k.w)*MM/rl;}
+float reach(){return(side>0.?scan.x-scan.z:scan.z)*scan.w*stretch;}      /* mm of scan on this side of the hairline */
+float pressed(float y){return side>0.?1.-smoothstep(.62*top,top,y):1.;}   /* the lands press less where the nose begins */
+float body(float y){return side>0.?(y<top?rg:rg*pow(max(1.-pow((y-top)/(end-top),2.),0.),.5)):rg*(1.-.12*(1.-sqrt(max(1.-pow(max(y-end+.6,0.)/.6,2.),0.))));}
+float groove(float t){float a=turn(land.z,land),b=sec+turn(next.y,next);return smoothstep(a,a+EDGE,t)*(1.-smoothstep(b-EDGE,b,t));}
+float shown(float y){return pressed(y)*exp(-max(y-reach(),0.)/(.035+.02*(stretch-1.)));}
+float bare(float t,float y){return body(y)-(rg-rl)*pressed(y)*(1.-groove(t));}`;
+export const MV=`#version 300 es
+precision highp float;in vec3 p,n;uniform mat4 V;uniform float wall;${FORM}
+out vec3 P,N,T;out vec4 Q;
+void main(){float a=turn(land.y,land),b=turn(land.z,land),t=p.x<.8?mix(a,b,p.x/.8):b+(p.x-.8)*5.*(sec+turn(next.y,next)-b),
+ q=(p.y-.6)/.4,y=wall>.5?0.:p.y<.6?p.y/.6*min(reach(),end):mix(min(reach(),end),end,q*(2.-q)),   /* closer together at the end, where it is round */
+ c=t<=b?land.w+t*rl/MM:(t<(b+sec)*.5?land.z:next.y),r=scan.z+side*y/(scan.w*stretch),l=t<=b?land.x:(t<(b+sec)*.5?land.x:next.x),
+ h=l<0.?0.:low(raw(l,vec2(c,r),1.).r)*tall*.001*shown(y)*(1.-groove(t)),R=bare(t,y),e=.002,
+ dt=(bare(t+e,y)-bare(t-e,y))/(2.*e),dy=(body(y+.01)-(rg-rl)*pressed(y+.01)*(1.-groove(t))-R)/.01,f=at+t+side*y*lean;
+ vec3 o=vec3(sin(f),0.,cos(f)),x=vec3(cos(f),0.,-sin(f));R+=h;if(wall>.5)R=mix(R,min(R,rl)-.12,p.y);
+ P=vec3(R*o.x,side*(y+apart),R*o.z);N=wall>.5?vec3(0.,-side,0.):normalize(o-x*clamp(dt/R,-6.,6.)-vec3(0.,side*clamp(dy,-6.,6.),0.));T=x;Q=vec4(c,r,y,groove(t));gl_Position=V*vec4(P,1.);}`,
+MF=HEAD+FORM+`in vec3 P,N,T;in vec4 Q;uniform vec3 E,col,mine;uniform vec2 ray;uniform float wall,dim,glow;out vec4 o;
+float ggx(vec3 n,vec3 v,vec3 l,float r){float a=max(r*r,.004),h=max(dot(n,normalize(v+l)),0.),d=h*h*(a*a-1.)+1.;return min(a*a/(PI*d*d),40.);}
+float box(vec2 p,vec2 c,vec2 s,float b){vec2 d=smoothstep(s+b,s-b,abs(p-c));return d.x*d.y;}
+void main(){vec3 v=E-P;float D=length(v);v/=D;
+ if(wall>.5){vec3 k=mine*(.55+.45*dot(v,N));o=vec4(k,D);return;}
+ vec3 n0=normalize(N),n,x=vec3(0.),c=col;float w=max(length(vec2(dFdx(Q.x),dFdy(Q.x))),1e-3),z=max(length(vec2(dFdx(Q.y),dFdy(Q.y))),1e-3),lod=max(log2(w*1.1),0.),on=land.x<0.?0.:shown(Q.z)*(1.-smoothstep(0.,.5,Q.w)),g=tall*.001,h=0.,sh=1.,lost=0.,S=0.;
+ vec3 up=normalize(vec3(0.,1.,0.)-n0*n0.y),t=normalize(cross(up,n0)),L=vec3(sin(ray.x)*cos(ray.y),sin(ray.y),cos(ray.x)*cos(ray.y));
+ if(on>.002){vec2 q=Q.xy;float s=max(1.,w),d=max(1.,z);vec2 m=raw(land.x,q,lod);h=low(m.r);lost=1.-m.g;
+  float a=low(raw(land.x,q-vec2(s,0.),lod).r),b=low(raw(land.x,q+vec2(s,0.),lod).r),e=low(raw(land.x,q-vec2(0.,d),lod).r),f=low(raw(land.x,q+vec2(0.,d),lod).r);
+  S=(b-a)/(2.*s*MM)*g*on;n=normalize(n0-t*S-up*(f-e)/(2.*d*scan.w*stretch)*g*on*.6);
+  /* the ridges cast shadows when the light is low */
+  float lx=dot(L,t),lz=max(dot(L,n0),.02);if(abs(lx)>.05){float k=lz/abs(lx),i=1.;for(;i<11.;i++){float far=i*i*.55+i*1.2,y=far*MM;float other=low(raw(land.x,q+vec2(sign(lx)*far,0.),lod+i*.12).r);sh=min(sh,1.-smoothstep(0.,.012+.05*y,(other-h)*g*on-y*k-y*y*.11));}}
+ }else n=n0;
+ float r=.42,gr=smoothstep(.2,.9,Q.w);
+ c*=mix(1.,.78,lost*on);
+ float outside=smoothstep(0.,.05*stretch,Q.z-reach())*(1.-gr);
+ vec3 F=c+(1.-c)*pow(1.-clamp(dot(n,v),0.,1.),5.)*.6,R=reflect(-v,n),L2=normalize(vec3(-L.x*1.1,.25,L.z*.9+.1));
+ float nl=max(dot(n,L),0.),n2=max(dot(n,L2),0.),valley=on>0.?mix(1.,.62+.38*smoothstep(-5.,2.5,h),on):1.;
+ vec3 key=vec3(1.,.95,.87)*1.12,cool=vec3(.4,.62,1.);
+ vec3 k=key*sh*(c*nl*.55+F*min(ggx(n,v,L,r),6.)*nl*.2)+cool*(c*n2*.10+F*ggx(n,v,L2,.5)*n2*.06);
+ /* a soft box over the stage and a dim room, so smooth copper reads as metal */
+ vec2 p=R.xy/max(R.z+.35,.05);k+=F*valley*(vec3(1.,.97,.92)*(.13*box(p,vec2(.5*sign(L.x),.1),vec2(.3,1.6),.28)+.05*box(p,vec2(0.),vec2(1.5,1.2),.9))+vec3(.02,.035,.06)*(1.+R.y));
+ k+=c*valley*vec3(.03,.036,.045);
+ k*=mix(1.,.16,outside*clamp(2.-stretch,0.,1.))*mix(1.,mix(1.,.2,clamp(2.-stretch,0.,1.)),gr)*dim;
+ /* where the scan ends */
+ float edge=abs(Q.z-reach()),px=max(fwidth(Q.z),1e-4);x+=land.x<0.?vec3(0.):vec3(1.,.74,.36)*.5*(1.-smoothstep(px*.6,px*1.6,edge))*(1.-smoothstep(0.,.3,Q.w))*clamp(2.-stretch,0.,1.);
+ x+=mine*glow*exp(-Q.z/(.012*stretch));
+ o=vec4(min(k+x,vec3(40.)),D);}`;

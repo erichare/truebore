@@ -1,5 +1,7 @@
 // The assembly line. Barrels and bullets come from the simulator in worker.js, and this file
 // draws them, moves the camera and compares two bullets.
+import { microscope } from "./microscope.js";
+import { bench } from "./bench.js";
 import { HEAD, VS, FS, XF, PV, PF, FV, BG, HF, DF, BF, CF } from "./shaders.js";
 
 const $ = (i) => document.getElementById(i),
@@ -45,7 +47,7 @@ function arrived(job, index, heights) {
 }
 
 /* pictures of a land: light from the left, so slopes show */
-function shade({ z, C }, l, x0, x1) {
+function shade({ z, C, rows: R = D.rows }, l, x0, x1) {
   const w = x1 - x0,
     im = new ImageData(w, R);
   for (let r = 0; r < R; r++)
@@ -784,8 +786,8 @@ const STEEL = [0.66, 0.69, 0.71],
   TIN = [1, 0.66, 0.2],
   DARK = [0.07, 0.085, 0.095],
   DIM = [0.3, 0.315, 0.325];
-function draw(now) {
-  if (!gl || gl.isContextLost()) return;
+/* the size of the picture and the part of it that no panel covers */
+function frame(now) {
   const cv = $("gl"),
     W = cv.clientWidth,
     Y = cv.clientHeight,
@@ -805,9 +807,16 @@ function draw(now) {
     cv.height = h;
   }
   buffers(w, h);
-  const time = now / 1000,
-    asp = w / h,
-    land = st.view === "land",
+  return { W, Y, w, h, B, x1, y0, y1, off, time: now / 1000, asp: w / h };
+}
+function draw(now) {
+  if (!gl || gl.isContextLost()) return;
+  const F = frame(now);
+  develop(F, scope.on ? scope.draw(F) : factory(F));
+}
+/* the assembly line. Gives the distance that is in focus and the strength of the blur */
+function factory({ W, Y, w, h, x1, y0, y1, off, time, asp }) {
+  const land = st.view === "land",
     far = Math.max(1, (cam.fit * (y1 - y0)) / x1) * (Y / (y1 - y0)) ** 0.7,
     dist = Math.max(
       st.head ? 0 : land ? 0.9 : st.view === "bullet" ? 8.4 : 14,
@@ -1097,14 +1106,17 @@ function draw(now) {
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, v.length / 12);
   }
   gl.blendEquation(gl.FUNC_ADD);
+  return [dist - (land ? 0 : st.view === "bullet" ? 3.6 : 3), cam.ap * h * 0.5];
+}
+/* from the scene to the screen: depth blur, glow, film color and the glass panels */
+function develop({ W, Y, w, h, B, time }, [focus, blur]) {
+  const lens = [Math.max(0.5, focus), blur];
   gl.disable(gl.BLEND);
   gl.disable(gl.DEPTH_TEST);
   gl.depthMask(true);
   gl.bindFramebuffer(gl.READ_FRAMEBUFFER, T.f);
   gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, T.full.f);
   gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
-  const focus = dist - (land ? 0 : st.view === "bullet" ? 3.6 : 3),
-    lens = [Math.max(0.5, focus), cam.ap * h * 0.5];
   screen(X.half, T.half, [T.full]);
   if (hdr) screen(X.dof, T.soft, [T.half], { lens });
   screen(X.glow, T.glow[0], [hdr ? T.soft : T.half], { th: hdr ? 1.05 : 0.75, wd: 0 });
@@ -1142,7 +1154,8 @@ const loop = (now) => {
   const dt = Math.min(0.05, (now - last) / 1000 || 0),
     gap = now - last;
   last = now;
-  if (!calm) {
+  /* the microscope is still unless something moves */
+  if (!calm && !scope.on) {
     live(dt);
     if (!st.busy) {
       st.er = 0.3 * Math.sin(now / 2600);
@@ -1213,7 +1226,7 @@ function addShot(barrel) {
   const { shots } = D.barrels[barrel],
     i = D.bullets.push({ barrel, shot: shots.length }) - 1;
   shots.push(i);
-  for (const s of ["sa", "sb"]) $(s).add(new Option(NAME(i), i));
+  for (const s of ["sa", "sb"]) $(s).lastElementChild.append(new Option(NAME(i), i));
   return i;
 }
 const about = ({ cartridge, lands, twist, fitted }) =>
@@ -1226,6 +1239,7 @@ function ui() {
     v = st.view;
   $("make").disabled = st.busy;
   $("fire").textContent = st.busy ? "Skip" : `Test fire shot ${f + 1}`;
+  $("duo").hidden = st.busy || v !== "bullet" || f < 2 || !gl;
   $("vb").setAttribute("aria-pressed", m);
   $("vs").setAttribute("aria-pressed", v === "bullet");
   $("vs").disabled = st.shot < 0 || st.busy;
@@ -1236,7 +1250,7 @@ function ui() {
   $("save").hidden = !(v === "land" && st.copper);
   $("cutl").style.display = $("save").hidden ? "" : "none";
   for (const b of $("lands").children) b.disabled = st.busy;
-  if (!st.busy)
+  if (!st.busy && !scope.on)
     m
       ? say(
           `Barrel ${st.b + 1}, ${b.gun.name}`,
@@ -1302,6 +1316,7 @@ async function act(f) {
   $("zoom").value = 30;
   ui();
   try {
+    if (scope.on) await leave();
     await f();
   } finally {
     Object.assign(st, {
@@ -1421,10 +1436,9 @@ async function make() {
 }
 
 async function shoot() {
-  const { gun, shots } = D.barrels[st.b],
+  const { gun } = D.barrels[st.b],
     { lands } = gun,
     k = D.bullets.length ? 0.72 : 1,
-    prev = shots.at(-1),
     s = addShot(st.b),
     scan = await bullet(s),
     { sec, half, tw } = st.g ?? {},
@@ -1581,10 +1595,6 @@ async function shoot() {
   st.scan = 0;
   await run(1100 * k, (p) => (st.er = 1.5 * Math.sin(p * Math.PI)));
   st.idle = true;
-  if (prev !== undefined) {
-    pick(prev, s);
-    if (wide.matches) panel("cmp");
-  }
 }
 
 /* down the middle of the barrel, breech end first in view */
@@ -1691,12 +1701,208 @@ $("gl").addEventListener(
   (e) => {
     e.preventDefault();
     if (!st.busy) {
-      $("zoom").value -= e.deltaY * (e.ctrlKey ? 0.5 : 0.06);
+      $(scope.on ? "zoom2" : "zoom").value -= e.deltaY * (e.ctrlKey ? 0.5 : 0.06);
       dirty = true;
     }
   },
   { passive: false },
 );
+/* the comparison microscope. It takes over the stage and gives it back */
+const scope = microscope({
+    gl,
+    X,
+    program,
+    mesh,
+    mul,
+    run,
+    dip: (f) => dip(f),
+    hurry: () => (skip = true),
+    cloud,
+    none,
+    target: () => T,
+    redraw: () => (dirty = true),
+    onMove: (c) => desk.live(c),
+  }),
+  desk = bench({
+    m: scope,
+    sim,
+    bullets: () => scores.length,
+    simulated,
+    shade,
+    fit,
+    make$: (...a) => make$(...a),
+    refresh: () => refresh(),
+    redraw: () => (dirty = true),
+  }),
+  lined = new Map(),
+  specimens = new Map();
+/* a simulated bullet, ready for the microscope */
+async function simulated(i) {
+  if (specimens.has(i)) return specimens.get(i);
+  const { z, n, C } = await bullet(i),
+    b = D.bullets[i],
+    { gun } = D.barrels[b.barrel],
+    lines = await new Promise((done) => {
+      lined.set(i, done);
+      sim.postMessage({ job: "lines", index: i, lands: n });
+    }),
+    made = {
+      id: i,
+      name: NAME(i),
+      note: `Simulated ${gun.name}, ${COUNT[n]} lands.`,
+      gun,
+      barrel: b.barrel,
+      k: gun.groove_mm / 9.02,
+      lean: ((gun.twist === "left" ? -1 : 1) * TAU) / gun.turn_mm,
+      lines,
+      lands: b.edge.map((edges, l) => ({
+        z: z.subarray(l * R * C, (l + 1) * R * C),
+        rows: R,
+        cols: C,
+        edges,
+        row: D.dy / 1000,
+      })),
+      source: { place: at(i), names: b.edge.map((_, l) => `${file(i)}-land${l + 1}.x3p`) },
+    };
+  specimens.set(i, made);
+  if (specimens.size > 6) {
+    const [oldest] = [...specimens.keys()].filter((k) => !desk.chosen.includes(k));
+    specimens.delete(oldest);
+  }
+  return made;
+}
+/* the last two shots of the barrel on the stage, or whatever two bullets there are */
+function firstPair() {
+  const { chosen, own } = desk,
+    shots = D.barrels[st.b].shots.filter((i) => scores[i]);
+  if (chosen[0] !== null && chosen[1] !== null) return [...chosen];
+  if (own.size) {
+    const mine = [...own.keys()];
+    return [
+      mine.at(-2) ?? mine[0],
+      mine.length > 1 ? mine.at(-1) : st.shot >= 0 && scores[st.shot] ? st.shot : 0,
+    ];
+  }
+  return shots.length > 1 ? shots.slice(-2) : [0, 1];
+}
+/* puts two bullets under the microscope */
+async function examine(a, b) {
+  if (st.busy || !gl) return;
+  if (scope.on) {
+    if (!(await desk.load(a, b))) return;
+    desk.panel();
+    named();
+    scope.goto(desk.firstLand(), 900);
+    if (wide.matches) panel("cmp");
+    else panel(null);
+    return;
+  }
+  st.busy = true;
+  skip = false;
+  ui();
+  say("Comparison microscope", "Putting both bullets on the stage");
+  try {
+    await desk.load(a, b);
+    await scope.enter(desk.firstLand(), () => {
+      document.body.classList.add("scoped");
+      desk.panel();
+      panel(wide.matches ? "cmp" : null);
+      named();
+    });
+  } finally {
+    st.busy = skip = false;
+    st.fade = 1;
+    ui();
+    refresh();
+    dirty = true;
+  }
+}
+/* who is on the stage, and whether any of it is real */
+function named() {
+  const [a, b] = scope.side,
+    real = [a, b].filter((s) => !s.gun).length,
+    stay = "on this computer unless you press Match";
+  say(`${a.name} over ${b.name}`, "Drag a bullet to turn it or to slide it along.");
+  $("sim").textContent = !real
+    ? "Simulated. No real gun or bullet is shown."
+    : real > 1
+      ? `Your own scans. They stay ${stay}.`
+      : `Your own scan beside a simulated bullet. It stays ${stay}.`;
+}
+async function leave() {
+  await dip(() => {
+    scope.on = false;
+    scope.release();
+    document.body.classList.remove("scoped");
+    $("sim").textContent = "Simulated. No real gun or bullet is shown.";
+    panel(null);
+    Object.assign(st, { view: "barrel", turn: 0 });
+    Object.assign(cam, HOME);
+    st.by = null;
+    setCut(130);
+    strip();
+  });
+}
+{
+  /* a click during the opening shot goes straight to its end */
+  const press = (f) => () => (st.busy ? (skip = true) : f()),
+    pressed = (id, on) => $(id).setAttribute("aria-pressed", on),
+    views = document.querySelectorAll("#bench [data-view]"),
+    shown = () => views.forEach((b) => b.setAttribute("aria-pressed", b.dataset.view === scope.sees));
+  $("lineup").onclick = press(() => scope.lineUp());
+  for (const b of views)
+    b.onclick = press(() => {
+      scope.view(b.dataset.view);
+      shown();
+    });
+  $("roll").onclick = press(() => {
+    const to = scope.roll < 0.5 ? 1 : 0;
+    scope.turnView(to);
+    pressed("roll", !!to);
+  });
+  $("together").onclick = () => pressed("together", (scope.together = !scope.together));
+  $("cues").onclick = press(() => {
+    const to = scope.cues < 0.5 ? 1 : 0;
+    scope.glide({ cues: to }, 350);
+    pressed("cues", !!to);
+  });
+  $("light").oninput = () => {
+    scope.light = -$("light").value;
+    dirty = true;
+  };
+  $("tall").oninput = () => {
+    scope.tall = +$("tall").value;
+    dirty = true;
+  };
+  $("zoom2").oninput = () => (dirty = true);
+  $("back").onclick = () => act(home);
+  $("duo").onclick = () => examine(...D.barrels[st.b].shots.slice(-2));
+  /* scans from files: chosen, or dropped on the page */
+  const take = async (files, side) => {
+    const got = await desk.read(files, side);
+    if (!got) return;
+    if (scope.on) {
+      await desk.swap(side, got.id);
+      named();
+    } else if (desk.count() > 1) {
+      const [a, b] = firstPair();
+      examine(a, b);
+    } else
+      desk.tell(
+        `${desk.own.get(got.id).name} is ready: ${desk.own.get(got.id).note} Now open the second one.`,
+      );
+  };
+  $("files").onchange = (e) => take(e.target.files, desk.into());
+  $("opening").onclick = () => desk.openFiles(desk.own.size ? 1 : 0);
+  addEventListener("dragover", (e) => e.preventDefault());
+  addEventListener("drop", (e) => {
+    e.preventDefault();
+    if (st.busy || !e.dataTransfer.files.length) return;
+    if (!scope.on) panel("cmp");
+    const box = $("gl").getBoundingClientRect();
+    take(e.dataTransfer.files, scope.on && e.clientY < box.height / 2 ? 0 : 1);
+  });
+}
 /* the glass drawer: one panel at a time */
 const panel = (p) => {
   const on = !!p;
@@ -1705,13 +1911,18 @@ const panel = (p) => {
   if (on) for (const d of $("side").children) d.hidden = d.id !== p;
   for (const b of $("tabs").querySelectorAll("button")) b.setAttribute("aria-expanded", b.dataset.p === p);
   dirty = true;
-  if (p === "cmp" && !cp.P && D.bullets.length > 1) pick(0, 1);
   refresh();
 };
 for (const b of $("tabs").querySelectorAll("button"))
-  b.onclick = () => panel(b.getAttribute("aria-expanded") === "true" ? null : b.dataset.p);
+  b.onclick = () => {
+    if (b.getAttribute("aria-expanded") === "true") panel(null);
+    else if (b.dataset.p === "cmp" && !scope.on && desk.count() > 1 && gl) examine(...firstPair());
+    else panel(b.dataset.p);
+  };
 addEventListener("keydown", (e) => {
-  if (e.key === "Escape") panel(null);
+  if (e.key !== "Escape") return;
+  if (document.body.classList.contains("open")) panel(null);
+  else if (scope.on) act(home);
 });
 $("cut").oninput = () => {
   setCut(+$("cut").value);
@@ -1750,117 +1961,10 @@ $("zoom").oninput = () => (dirty = true);
   };
 }
 
-/* comparison */
-const cp = { a: 0, b: 1, land: 0, split: 0.5 },
-  /* each bullet's similarity to every bullet before it. NaN when the rifling differs */
-  scores = [],
+/* each bullet's similarity to every bullet before it. NaN when the rifling differs */
+const scores = [],
   find = (a, b) => scores[Math.max(a, b)]?.[Math.min(a, b)],
   sameBarrel = (a, b) => D.bullets[a].barrel === D.bullets[b].barrel;
-/* a land's height profile: seven rows from the middle of the scan, less anything wider than about a tenth of a millimeter */
-function profile({ z, C }, i, l) {
-  const k = R >> 1,
-    [a, b] = D.bullets[i].edge[l],
-    n = b - a,
-    p = new Float64Array(n);
-  for (let x = 0; x < n; x++) {
-    let s = 0,
-      c = 0;
-    for (let r = k - 3; r <= k + 3; r++) {
-      const v = z[(l * R + r) * C + a + x];
-      if (v === v) {
-        s += v;
-        c++;
-      }
-    }
-    p[x] = c ? s / c : NaN;
-  }
-  const sm = (p, s) => {
-      const h = Math.ceil(3 * s),
-        o = new Float64Array(n);
-      for (let x = 0; x < n; x++) {
-        let a = 0,
-          w = 0;
-        for (let j = Math.max(0, x - h); j <= Math.min(n - 1, x + h); j++)
-          if (p[j] === p[j]) {
-            const g = Math.exp(-((j - x) ** 2) / (2 * s * s));
-            a += g * p[j];
-            w += g;
-          }
-        o[x] = w ? a / w : NaN;
-      }
-      return o;
-    },
-    f = sm(p, 1.5),
-    g = sm(p, 27.5);
-  return f.map((v, x) => Math.max(-6, Math.min(6, v - g[x])));
-}
-function best(p, q) {
-  let b = [-1, 0];
-  for (let s = -90; s <= 90; s++) {
-    const i0 = Math.max(0, s),
-      i1 = Math.min(p.length, q.length + s);
-    let n = 0,
-      x = 0,
-      y = 0,
-      xx = 0,
-      yy = 0,
-      xy = 0;
-    for (let i = i0; i < i1; i++) {
-      const u = p[i],
-        v = q[i - s];
-      if (u !== u || v !== v) continue;
-      n++;
-      x += u;
-      y += v;
-      xx += u * u;
-      yy += v * v;
-      xy += u * v;
-    }
-    const c = n > 200 ? (xy - (x * y) / n) / Math.sqrt((xx - (x * x) / n) * (yy - (y * y) / n)) : -1;
-    if (c > b[0]) b = [c, s];
-  }
-  return b;
-}
-async function pick(a, b) {
-  if (a === b) return;
-  Object.assign(cp, { a, b, land: 0 });
-  const [za, zb] = await Promise.all([bullet(a), bullet(b)]);
-  if (cp.a !== a || cp.b !== b) return;
-  const r = find(a, b),
-    each = (n, f) => Array.from({ length: n }, (_, l) => f(l)),
-    P = each(za.n, (l) => profile(za, a, l)),
-    Q = each(zb.n, (l) => profile(zb, b, l)),
-    n = za.n;
-  let k = 0,
-    shift = each(n, () => [0, 0]);
-  if (!Number.isNaN(r)) {
-    const T = P.map((p) => Q.map((q) => best(p, q))),
-      at = (k) => T.map((row, l) => row[(l + k) % n]),
-      middle = (k) => {
-        const v = at(k)
-          .map((t) => t[0])
-          .sort((x, y) => x - y);
-        return v[(n - 1) >> 1] + v[n >> 1];
-      };
-    k = sameBarrel(a, b)
-      ? (D.bullets[a].roll - D.bullets[b].roll + n) % n
-      : each(n, (k) => k).reduce((x, k) => (middle(k) > middle(x) ? k : x));
-    shift = at(k);
-  }
-  Object.assign(cp, { za, zb, P, Q, k, shift });
-  cp.land = shift.reduce((x, s, l) => (s[0] > shift[x][0] ? l : x), 0);
-  $("sa").value = a;
-  $("sb").value = b;
-  $("score").textContent = Number.isNaN(r) ? "None" : r.toFixed(2);
-  $("bar").style.width = Math.max(0, r || 0) * 100 + "%";
-  $("truth").textContent = Number.isNaN(r)
-    ? "The rifling is different, so one barrel cannot have fired both."
-    : sameBarrel(a, b)
-      ? "Truth: fired from the same barrel"
-      : "Truth: fired from different barrels";
-  scope();
-  refresh();
-}
 const css = (n) => {
   const e = document.createElement("i");
   e.style.color = `var(${n})`;
@@ -1869,53 +1973,6 @@ const css = (n) => {
   e.remove();
   return c;
 };
-function scope() {
-  if (!cp.P) return;
-  const l = cp.land,
-    m = (l + cp.k) % cp.Q.length,
-    s = cp.shift[l][1],
-    [ea] = D.bullets[cp.a].edge[l],
-    [eb] = D.bullets[cp.b].edge[m],
-    n = cp.P[l].length,
-    [g, W, H] = fit($("scope")),
-    A = shade(cp.za, l, ea, ea + n),
-    B = shade(cp.zb, m, eb - s, eb - s + n),
-    h = H * cp.split;
-  g.imageSmoothingQuality = "high";
-  g.save();
-  g.beginPath();
-  g.rect(0, 0, W, h);
-  g.clip();
-  g.drawImage(A, 0, 0, W, H);
-  g.restore();
-  g.save();
-  g.beginPath();
-  g.rect(0, h, W, H - h);
-  g.clip();
-  g.drawImage(B, 0, 0, W, H);
-  g.restore();
-  g.fillStyle = "#c9a063";
-  g.fillRect(0, h - 1, W, 2);
-  $("ta").textContent = `${NAME(cp.a)}, land ${l + 1}`;
-  $("tb").textContent = `${NAME(cp.b)}, land ${m + 1}`;
-  const w = $("sig").clientWidth || 600,
-    Y = (v) => 60 - v * 9,
-    path = (p, o) => {
-      let d = "",
-        pen = 0;
-      for (let i = 0; i < n; i += 1) {
-        const v = p[i - o];
-        if (v === v && v !== undefined) {
-          d += (pen ? "L" : "M") + ((i / n) * w).toFixed(1) + " " + Y(v).toFixed(1);
-          pen = 1;
-        } else pen = 0;
-      }
-      return d;
-    };
-  $("sig").setAttribute("viewBox", `0 0 ${w} 120`);
-  $("sig").innerHTML =
-    `<line x1="0" x2="${w}" y1="60" y2="60" stroke="var(--line)"/><path d="${path(cp.P[l], 0)}" fill="none" stroke="var(--first)" stroke-width="2"/><path d="${path(cp.Q[m], s)}" fill="none" stroke="var(--second)" stroke-width="2"/>`;
-}
 /* bullets in the order of their barrels, whatever order they were fired in */
 const inOrder = () => D.barrels.flatMap((b) => b.shots).filter((i) => scores[i]);
 function matrix() {
@@ -1959,10 +2016,10 @@ function matrix() {
     }
     from += size;
   });
-  if (!cp.P) return;
+  const [x, y] = desk.chosen.map((i) => list.indexOf(i));
+  if (x < 0 || y < 0) return;
   g.strokeStyle = ink;
   g.lineWidth = 2.5;
-  const [x, y] = [list.indexOf(cp.a), list.indexOf(cp.b)];
   for (const [a, b] of [
     [x, y],
     [y, x],
@@ -1975,48 +2032,8 @@ $("mx").onclick = (e) => {
     q = (box.width - 26) / list.length,
     b = list[Math.floor((e.clientX - box.left - 26) / q)],
     a = list[Math.floor((e.clientY - box.top - 26) / q)];
-  if (a !== undefined && b !== undefined && a !== b) {
-    pick(a, b);
-    panel("cmp");
-  }
+  if (a !== undefined && b !== undefined && a !== b) examine(a, b);
 };
-for (const s of ["sa", "sb"]) {
-  $(s).onchange = () => {
-    const a = +$("sa").value,
-      b = +$("sb").value;
-    if (a === b) {
-      $(s).value = s === "sa" ? cp.a : cp.b;
-      return;
-    }
-    pick(a, b);
-  };
-}
-$("next").onclick = () => {
-  if (!cp.P) return;
-  cp.land = (cp.land + 1) % cp.P.length;
-  scope();
-};
-$("prev").onclick = () => {
-  if (!cp.P) return;
-  cp.land = (cp.land + cp.P.length - 1) % cp.P.length;
-  scope();
-};
-{
-  let on = false;
-  const c = $("scope"),
-    f = (e) => {
-      const r = c.getBoundingClientRect();
-      cp.split = Math.max(0.03, Math.min(0.97, (e.clientY - r.top) / r.height));
-      scope();
-    };
-  c.onpointerdown = (e) => {
-    on = true;
-    c.setPointerCapture(e.pointerId);
-    f(e);
-  };
-  c.onpointermove = (e) => on && f(e);
-  c.onpointerup = c.onpointercancel = () => (on = false);
-}
 /* what the set looks like as a whole */
 function summary() {
   const same = [],
@@ -2185,7 +2202,8 @@ const refresh = () => {
   due ||= setTimeout(() => {
     due = 0;
     const n = scores.length;
-    $("cmp").classList.toggle("empty", n < 2);
+    $("cmp").classList.toggle("empty", !scope.on);
+    $("enough").hidden = desk.count() > 1;
     $("all").classList.toggle("empty", n < 2);
     $("count").textContent =
       `${many(D.barrels.length, "barrel")} and ${many(n, "bullet")}. ` +
@@ -2212,6 +2230,11 @@ const size$ = (list) => {
   return mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1000).toFixed(1)} GB`;
 };
 const heard = {
+  ...desk.heard,
+  lines({ index, lines }) {
+    lined.get(index)?.(lines);
+    lined.delete(index);
+  },
   parameters(m) {
     guns = m.guns;
     for (const id of ["gun", "bgun"])
@@ -2246,6 +2269,7 @@ const heard = {
   },
   stopped: () => packed("Stopped. Nothing was saved."),
   problem({ text }) {
+    desk.tell(text);
     packed(text);
     say("Something went wrong", text);
   },
@@ -2263,10 +2287,9 @@ $("fresh").onclick = () => (location.search = "?set=" + (1 + Math.floor(Math.ran
 $("save").onclick = () => saveLand(st.shot, st.land);
 const size = new ResizeObserver(() => {
   dirty = true;
-  if (cp.P && !$("cmp").hidden) scope();
   refresh();
 });
-for (const i of ["gl", "scope", "mx"]) if ($(i)) size.observe($(i));
+for (const i of ["gl", "pairs", "mx"]) if ($(i)) size.observe($(i));
 async function start() {
   if (!gl) {
     $("gl").remove();
