@@ -286,3 +286,6 @@ footer {
     padding: 16px;
   }
 }
+#microscope h3 {
+  font-family: inherit;
+}

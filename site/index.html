@@ -6,7 +6,7 @@
     <title>Truebore. Make a barrel, fire it, compare the bullets</title>
     <meta
       name="description"
-      content="Make a virtual rifled barrel, watch it being cut, fire it, and compare the bullets under a comparison microscope. Everything is simulated live in your browser."
+      content="Make a virtual rifled barrel, watch it being cut, fire it, and put two bullets under a 3D comparison microscope. Simulated live in your browser, or bring your own scans."
     />
     <meta property="og:title" content="Truebore" />
     <meta
@@ -30,9 +30,14 @@
       role="img"
       aria-label="3D view of the simulated barrel or bullet. Drag or use the arrow keys to turn it. Scroll to zoom."
     ></canvas>
+    <canvas id="ink" aria-hidden="true"></canvas>
+    <div id="la" class="name first"><b>A</b><span></span></div>
+    <div id="lb" class="name second"><b>B</b><span></span></div>
+    <div id="guide" hidden></div>
     <header id="top" class="glass">
       <h1><img src="icon.svg" alt="" />Truebore</h1>
-      <p class="sim">Simulated. No real gun or bullet is shown.</p>
+      <p class="sim" id="sim">Simulated. No real gun or bullet is shown.</p>
+      <button id="back">Back to the barrel</button>
       <div id="cap" aria-live="polite">Making the first barrel</div>
     </header>
     <nav id="tabs" class="glass" aria-label="Panels">
@@ -42,58 +47,136 @@
       ><button data-p="about" aria-expanded="false" aria-controls="side">About</button
       ><a href="docs.html">Docs</a><a href="https://github.com/erichare/truebore">GitHub</a>
     </nav>
-    <section id="dock" class="glass" aria-label="The line">
-      <div class="row">
-        <select id="gun" aria-label="Gun to make next"></select
-        ><button class="make" id="make">Make a barrel</button><button class="go" id="fire">Test fire</button>
-        <div class="seg">
-          <button id="vb" aria-pressed="true">Barrel</button
-          ><button id="vs" aria-pressed="false">Bullet</button>
+    <section id="dock" class="glass" aria-label="Controls">
+      <div id="line">
+        <div class="row">
+          <select id="gun" aria-label="Gun to make next"></select
+          ><button class="make" id="make">Make a barrel</button
+          ><button class="go" id="fire">Test fire</button>
+          <div class="seg">
+            <button id="vb" aria-pressed="true">Barrel</button
+            ><button id="vs" aria-pressed="false">Bullet</button>
+          </div>
+          <button id="duo" class="go" hidden>Compare the last two shots</button>
+          <button id="bore">Fly down the bore</button><button id="save" hidden>Save this land as X3P</button>
+          <label class="sl" id="cutl"
+            >Cut open <input type="range" id="cut" min="0" max="200" value="130"
+          /></label>
+          <label class="sl">Zoom <input type="range" id="zoom" min="0" max="100" value="30" /></label
+          ><button id="fresh" title="Start again with new barrels and bullets">New set</button>
         </div>
-        <button id="bore">Fly down the bore</button><button id="save" hidden>Save this land as X3P</button>
-        <label class="sl" id="cutl"
-          >Cut open <input type="range" id="cut" min="0" max="200" value="130"
-        /></label>
-        <label class="sl">Zoom <input type="range" id="zoom" min="0" max="100" value="30" /></label
-        ><button id="fresh" title="Start again with new barrels and bullets">New set</button>
+        <div class="lands" id="lands"></div>
+        <p id="stripcap" class="small muted"></p>
       </div>
-      <div class="lands" id="lands"></div>
-      <p id="stripcap" class="small muted"></p>
+      <div id="bench">
+        <div class="row">
+          <button class="go" id="lineup">Line them up</button>
+          <div class="seg" role="group" aria-label="View">
+            <button data-view="close" aria-pressed="true">Close up</button
+            ><button data-view="angle" aria-pressed="false">At an angle</button
+            ><button data-view="whole" aria-pressed="false">Whole bullets</button>
+          </div>
+          <button
+            id="roll"
+            aria-pressed="false"
+            title="Show the bullets left and right instead of top and bottom"
+          >
+            Side by side</button
+          ><button id="together" aria-pressed="false" title="Turn or slide both bullets at once">
+            Move together</button
+          ><button
+            id="cues"
+            aria-pressed="true"
+            title="Show or hide the lights that help you line up the bullets"
+          >
+            Cues
+          </button>
+        </div>
+        <div class="shelf">
+          <div class="dials">
+            <label class="sl"
+              >Light <input type="range" id="light" min="-1.35" max="1.35" step="0.01" value="1.12"
+            /></label>
+            <label class="sl"
+              >Height <input type="range" id="tall" min="1" max="20" step="0.5" value="6"
+            /></label>
+            <label class="sl">Zoom <input type="range" id="zoom2" min="0" max="100" value="30" /></label>
+          </div>
+          <div class="lands" id="pairs"></div>
+        </div>
+        <p id="tip" class="small muted"></p>
+      </div>
     </section>
     <aside id="side" class="glass" aria-label="Details" inert>
       <div id="cmp" hidden>
         <h2>Comparison microscope</h2>
-        <div class="none">
-          <p>Two bullets are needed here. Test fire the barrel twice, or make a set in one go.</p>
+        <div class="none" id="enough">
+          <p>
+            Two bullets go under the microscope. Test fire the barrel twice, make a set in one go, or open
+            scans of your own.
+          </p>
           <button class="go starter">Make 6 barrels with 4 shots each</button>
+          <button id="opening">Open your own scans</button>
         </div>
-        <div class="row">
-          <label for="sa">Top</label
-          ><select id="sa"></select
-          ><label for="sb">Bottom</label
-          ><select id="sb"></select>
+        <p id="reading" role="status" hidden></p>
+        <div class="pick first">
+          <b aria-hidden="true">A</b>
+          <select id="sa" aria-label="Bullet A">
+            <optgroup label="Your scans" hidden></optgroup>
+            <optgroup label="Simulated"></optgroup></select
+          ><button id="oa" aria-label="Open scans for bullet A">Open scans</button>
+          <p class="small muted" id="na"></p>
+          <button class="flip" id="fa" hidden>Turn A end for end</button>
         </div>
-        <div class="scope">
-          <canvas
-            id="scope"
-            aria-label="Two bullet lands, one above the other. Drag up or down to move the dividing line."
-          ></canvas
-          ><span id="ta"></span><span id="tb"></span>
+        <div class="pick second">
+          <b aria-hidden="true">B</b>
+          <select id="sb" aria-label="Bullet B">
+            <optgroup label="Your scans" hidden></optgroup>
+            <optgroup label="Simulated"></optgroup></select
+          ><button id="ob" aria-label="Open scans for bullet B">Open scans</button>
+          <p class="small muted" id="nb"></p>
+          <button class="flip" id="fb" hidden>Turn B end for end</button>
         </div>
-        <div class="row"><button id="prev">Previous land</button><button id="next">Next land</button></div>
-        <svg id="sig" role="img" aria-label="Height profiles of the two lands, lined up"></svg>
-        <p class="small muted key">
-          Height profiles from the middle of the scan, with the <b>top bullet</b> over the
-          <i>bottom bullet</i>. Drag the picture to move the dividing line.
-        </p>
-        <div>Similarity</div>
-        <div class="score" id="score"></div>
-        <div class="bar"><i id="bar"></i></div>
-        <div class="truth" id="truth"></div>
-        <p class="muted small">
-          Each land is slid along its partner for the best fit, then the correlations of the lands are
-          averaged.
-        </p>
+        <section>
+          <h3>How well the lines agree</h3>
+          <div class="score" id="score"></div>
+          <div class="bar meter"><i id="bar"></i><u id="mark" title="The best this pair can reach"></u></div>
+          <p class="small" id="scorefor"></p>
+          <p class="small" id="whole"></p>
+          <p class="small muted">
+            1.00 would mean the same lines exactly. This is a guide for lining up two lands. It does not say
+            whether one barrel fired both bullets.
+          </p>
+          <div class="row" id="truthbox">
+            <button id="show">Show the answer</button>
+            <p class="truth" id="truth" role="status"></p>
+          </div>
+        </section>
+        <section>
+          <h3>Match the bullets</h3>
+          <p class="small">
+            bulletAnalyzR is a trained model that scores two bullets from all their lands. It runs on a
+            server, so both bullets' scans are sent to <span id="where"></span> and may stay there for a
+            while. Do not send scans from casework.
+          </p>
+          <p class="small" id="matchnote"></p>
+          <label class="small" id="vendorbox" hidden
+            >Scanner that made the ribbons
+            <select id="vendor">
+              <option value="">As the file says</option>
+              <option>EvoFinder</option>
+              <option>Quantum</option>
+              <option>Cadre</option>
+            </select></label
+          >
+          <button class="go" id="match">Match with bulletAnalyzR</button>
+          <div id="matching" hidden>
+            <p class="small" id="stage" role="status"></p>
+            <div class="bar"><i id="part"></i></div>
+          </div>
+          <div id="verdict" role="status"></div>
+        </section>
+        <input type="file" id="files" accept=".x3p" multiple hidden />
       </div>
       <div id="all" hidden>
         <h2>Every pair, scored</h2>
@@ -172,7 +255,17 @@
             same guns in the same order to get the same bullets back.
           </li>
           <li>
-            <b>Similarity.</b> A plain correlation of the marks, for exploring the simulator. It says nothing
+            <b>The microscope.</b> It shows the measured or simulated heights of both lands under one light,
+            taller than they are so that the lines can be seen. The Height slider sets how much. Its curves
+            and gold marks come from the same heights. The rest of each bullet is drawn.
+            <a href="docs.html#microscope">Read how to use it</a>.
+          </li>
+          <li>
+            <b>Your own scans.</b> They are read in your browser and stay on your computer. Only the Match
+            button sends them anywhere, to the bulletAnalyzR server.
+          </li>
+          <li>
+            <b>Similarity.</b> A plain correlation of the marks, for lining up two lands. It says nothing
             about real evidence. For a calibrated likelihood ratio from real scans, use
             <a href="https://verity.codes">Verity</a>.
           </li>

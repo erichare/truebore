@@ -32,6 +32,7 @@
       <nav id="contents" aria-label="On this page">
         <a href="#start">Start</a>
         <a href="#guns">Guns</a>
+        <a href="#microscope">Comparison microscope</a>
         <a href="#bullet">How a bullet is made</a>
         <div id="index"></div>
         <a href="#shape">Measured shape</a>
@@ -112,6 +113,65 @@ truebore fire --out colts --gun colt-1911 --barrels 5</code></pre>
             have fired both, and Truebore says so instead of giving a score. Polygonal rifling, as in most
             Glocks, is not modeled. In Rust, any other size can be made by changing the fields of a
             <code>Gun</code>.
+          </p>
+        </section>
+
+        <section id="microscope">
+          <h2>Comparison microscope</h2>
+          <p>
+            Two bullets sit nose up on one axis, bullet A above the hairline and bullet B below. It works like
+            the comparison microscope in a firearms lab, but it shows measured heights and not a photograph.
+          </p>
+          <ul>
+            <li>
+              <b>Move the bullets.</b> Drag across to turn a bullet and up or down to slide it. The arrow keys
+              do the same in small steps, and A and B pick the bullet. Hold Shift and drag to tilt the view.
+              Double-click to go back to the start.
+            </li>
+            <li>
+              <b>Line them up.</b> This button, or Enter, turns bullet B to where its lines agree best with
+              those of A. Near that place a dragged bullet settles by itself.
+            </li>
+            <li>
+              <b>Read the cues.</b> Lines that meet at the hairline glow gold. The two curves show the average
+              height of both lands, blue for A and gold for B. The message at the top says how far B is from
+              the best place. The Cues button hides all of this, so you can look for yourself first.
+            </li>
+            <li>
+              <b>Change the view.</b> At an angle, a cut face shows where one bullet stands higher. Whole
+              bullets shows every land around both bullets, and Side by side puts the bullets left and right.
+            </li>
+          </ul>
+          <h3>Your own scans</h3>
+          <p>
+            Open X3P files or drop them on the page. A bullet can be one file for each land, read in the order
+            of their names, or one ribbon scan that goes all the way around. A ribbon is cut into its lands at
+            the steps and lines the barrel left. The files stay on your computer.
+          </p>
+          <p>
+            A file does not say which end is the base. If two bullets do not agree at all, turn one of them
+            end for end. Lines that lean are straightened, up to 8 degrees.
+          </p>
+          <h3>How well the lines agree</h3>
+          <p>
+            The score is a plain correlation of the average lines of two lands, where 1.00 would mean the same
+            lines exactly. In a test with simulated bullets, 95 of 100 pairs of lands that do not belong
+            together stayed below 0.5, and some that do belong together did too. The microscope opens on the
+            best pair it finds, so bullets from two barrels can look better at first than most of their lands
+            are. Look at every land before you decide. The score helps you line up two lands. It does not say
+            whether one barrel fired both bullets.
+          </p>
+          <h3>Match with bulletAnalyzR</h3>
+          <p>
+            bulletAnalyzR is a trained model for real bullet scans. The Match button sends the scans of both
+            bullets to its server and shows the answer, which can take a few minutes. Nothing is sent before
+            you press it. It compares lands with lands, or two ribbons from the same scanner. Scores for
+            ribbons are experimental and come without a decision.
+          </p>
+          <p>
+            The model learned from real bullets, and simulated ones can fool it. In a small test it called two
+            bullets from different barrels a match. The server may keep the scans for a while, so do not send
+            any from casework.
           </p>
         </section>
 

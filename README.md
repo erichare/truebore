@@ -43,9 +43,19 @@ These are the six lands of one bullet. Dark and light show slopes, as if lit fro
 
 ## The tool
 
-[**erichare.me/truebore**](https://erichare.me/truebore/) needs nothing installed. Watch a barrel being cut, open it up, fly down the bore, and fire it. Then put any two bullets under a comparison microscope and see the true answer.
+[**erichare.me/truebore**](https://erichare.me/truebore/) needs nothing installed. Watch a barrel being cut, open it up, fly down the bore, and fire it. Then put any two bullets under a comparison microscope.
 
 Everything is made live on your computer, and there is no limit on barrels or shots. Pick a gun, or make hundreds of bullets at once. The Data tab lists every barrel and bullet with its measurements. From there you can save one land as X3P, one bullet, or the whole set as a zip with the true answers.
+
+### Comparison microscope
+
+Two bullets sit nose up on one axis, one above the hairline and one below, as in a real comparison microscope. Drag a bullet to turn it or to slide it along. Lines that meet across the hairline light up, and a score says how well the two lands agree as they lie. **Line them up** finds the best place for you.
+
+- **Your own bullets.** Open or drop X3P files: one for each land, or one ribbon scan of the whole bullet, which is cut into its lands. The files stay on your computer, and your scans can be compared with simulated bullets.
+- **Practice.** The true answer for two simulated bullets stays hidden until you ask for it.
+- **Match with bulletAnalyzR.** This sends both bullets to the bulletAnalyzR server, where a trained model scores them. Nothing is sent before you press the button. The model learned from real bullets, and simulated ones can fool it.
+
+The [docs page](https://erichare.me/truebore/docs.html#microscope) explains the controls and the scans it can read.
 
 ## Guns
 
@@ -109,6 +119,19 @@ std::fs::write("land.x3p", first.lands[0].to_x3p("My first land.")?)?;
 ```
 
 `Barrel::new` makes a Beretta 92, and `Barrel::of` makes any other gun. A barrel is named by a seed and a number, and a bullet by its shot. Everything follows from those, so nothing has to be stored. `compare` gives `None` when the rifling of the two guns differs, because one barrel cannot have fired both.
+
+`Scan::read` reads the X3P scans of a real bullet, and `Signature::of_scans` makes them ready for the same comparison:
+
+```rust
+use truebore::{Barrel, Scan, Signature};
+
+let bullet = Barrel::new(2026, 0).fire(0);
+let mut scans = Vec::new();
+for land in &bullet.lands {
+    scans.extend(Scan::read(&land.to_x3p("One land in each file.")?)?);
+}
+let result = Signature::of_scans(&scans).compare(&bullet.signature());
+```
 
 ## Web API
 
