@@ -2,8 +2,9 @@
 //!
 //! cargo run --release --example dataset -- DIR BARRELS SHOTS SEED
 //!
-//! heights.f32 holds bullets x lands x 64 x 640 heights in micrometers, maps.f32 holds the same lands
-//! as 32 x 512 maps ready to compare, and lands.csv says which barrel land made each one.
+//! The bullets are from Beretta 92 barrels. heights.f32 holds bullets x lands x 64 x 640 heights in
+//! micrometers, maps.f32 holds the same lands as 32 x 512 maps ready to compare, and lands.csv says
+//! which barrel land made each one.
 
 use std::{env, fmt::Write, fs, path::Path, thread};
 use truebore::Barrel;

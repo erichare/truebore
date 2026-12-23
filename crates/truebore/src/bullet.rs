@@ -2,33 +2,40 @@
 
 use crate::compare::Signature;
 use crate::grid::{interpolate, Edge, Grid};
-use crate::{COLUMN_UM, LANDS};
+use crate::gun::Gun;
+use crate::COLUMN_UM;
 
-/// Rows and columns of the map a land is reduced to before comparison.
-pub(crate) const MAP: (usize, usize) = (32, 512);
+/// Rows of the map a land is reduced to before comparison.
+const MAP_ROWS: usize = 32;
+/// Columns of a scan that the map leaves out, half at each side.
+const MAP_MARGIN: usize = 128;
 
 /// A bullet fired from a known barrel.
 #[derive(Clone, Debug)]
 pub struct Bullet {
+    /// The gun that fired it.
+    pub gun: Gun,
+    /// Seed of the set.
+    pub seed: u64,
     /// Which barrel of the set fired it.
     pub barrel: u64,
     /// Which shot of that barrel it was.
     pub shot: u64,
     /// The bullet's first land was pressed by this land of the barrel.
     pub roll: usize,
-    /// The six land scans, in order around the bullet.
+    /// The land scans, in order around the bullet.
     pub lands: Vec<Land>,
 }
 
 impl Bullet {
     /// The average line pattern of each land, ready to compare with another bullet.
     pub fn signature(&self) -> Signature {
-        Signature::new(self.lands.iter().map(Land::map))
+        Signature::new(self.gun, self.lands.iter().map(Land::map))
     }
 
     /// How far to turn `other` so its lands line up with this bullet's, if one barrel fired both.
     pub fn true_rotation(&self, other: &Bullet) -> usize {
-        (self.roll + LANDS - other.roll) % LANDS
+        (self.roll + self.gun.lands - other.roll) % self.gun.lands
     }
 }
 
@@ -46,6 +53,14 @@ pub struct Land {
 }
 
 impl Land {
+    /// The same scan seen in a mirror, which is what turning the rifling the other way does.
+    pub(crate) fn mirrored(self) -> Land {
+        let Land { barrel_land, heights: z, columns, edges: (left, right) } = self;
+        let heights =
+            Grid::from_fn(z.rows, z.cols, |r, c| if c < columns { z[(r, columns - 1 - c)] } else { f64::NAN });
+        Land { barrel_land, heights, columns, edges: (columns - right, columns - left) }
+    }
+
     /// Heights with the curve of the bullet taken out.
     pub fn flattened(&self) -> Grid {
         let [a, b, c] = self.curve();
@@ -75,8 +90,8 @@ impl Land {
     /// The land between its grooves on a standard grid, with the curve and the finest noise removed.
     pub fn map(&self) -> Grid {
         let (left, right) = self.edges;
-        let per_row = self.heights.rows / MAP.0;
-        let rows = Grid::from_fn(MAP.0, right - left, |r, c| {
+        let (per_row, map_cols) = (self.heights.rows / MAP_ROWS, self.heights.cols - MAP_MARGIN);
+        let rows = Grid::from_fn(MAP_ROWS, right - left, |r, c| {
             median((0..per_row).map(|k| self.heights[(r * per_row + k, left + c)])).unwrap_or(f64::NAN)
         });
         let (fine, broad) = (blur_measured(&rows, 6.0 / COLUMN_UM), blur_measured(&rows, 110.0 / COLUMN_UM));
@@ -89,8 +104,8 @@ impl Land {
             }
         });
         let columns: Vec<f64> = (0..marks.cols).map(|c| c as f64).collect();
-        let shift = (marks.cols as f64 - MAP.1 as f64) / 2.0;
-        Grid::from_fn(MAP.0, MAP.1, |r, c| {
+        let shift = (marks.cols as f64 - map_cols as f64) / 2.0;
+        Grid::from_fn(MAP_ROWS, map_cols, |r, c| {
             let x = c as f64 + shift;
             let on_land = (0.0..=marks.cols as f64 - 1.0).contains(&x);
             if on_land {

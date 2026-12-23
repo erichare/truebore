@@ -15,7 +15,7 @@
 
 <a href="https://erichare.me/truebore/"><img src="docs/assets/tool.jpg" alt="The Truebore tool, showing a simulated bullet beside a comparison microscope with two matching lands" width="840"></a>
 
-[Quickstart](#quickstart) · [The tool](#the-tool) · [Settings](#settings) · [Rust library](#rust-library) · [Web API](#web-api) · [MCP server](#mcp-server) · [What to trust](#what-to-trust) · [Repo map](#repo-map)
+[Quickstart](#quickstart) · [The tool](#the-tool) · [Guns](#guns) · [Settings](#settings) · [Rust library](#rust-library) · [Web API](#web-api) · [MCP server](#mcp-server) · [What to trust](#what-to-trust) · [Repo map](#repo-map)
 
 </div>
 
@@ -43,7 +43,31 @@ These are the six lands of one bullet. Dark and light show slopes, as if lit fro
 
 ## The tool
 
-[**erichare.me/truebore**](https://erichare.me/truebore/) needs nothing installed. Watch a barrel being cut, open it up, fly down the bore, and fire it. Then put any two bullets under a comparison microscope and see the true answer. Each set has six barrels and 24 bullets, made live on your computer. Any land can be saved as an X3P file.
+[**erichare.me/truebore**](https://erichare.me/truebore/) needs nothing installed. Watch a barrel being cut, open it up, fly down the bore, and fire it. Then put any two bullets under a comparison microscope and see the true answer.
+
+Everything is made live on your computer, and there is no limit on barrels or shots. Pick a gun, or make hundreds of bullets at once. The Data tab lists every barrel and bullet with its measurements. From there you can save one land as X3P, one bullet, or the whole set as a zip with the true answers.
+
+## Guns
+
+```bash
+truebore guns
+truebore fire --out colts --gun colt-1911 --barrels 5
+```
+
+| Gun | Name in commands | Cartridge | Lands | Land width |
+|---|---|---|---|---|
+| **Beretta 92** | `beretta-92` | 9 mm Luger | 6 right | 1.91 mm |
+| Smith & Wesson 5904 | `sw-5904` | 9 mm Luger | 5 right | 2.49 mm |
+| Hi-Point C | `hi-point-c` | 9 mm Luger | 9 left | 1.31 mm |
+| Hi-Point CF380 | `hi-point-cf380` | .380 Auto | 9 left | 1.27 mm |
+| Smith & Wesson 37 | `sw-37` | .38 Special | 5 right | 2.79 mm |
+| Colt Detective Special | `colt-detective` | .38 Special | 6 left | 1.52 mm |
+| Colt Python | `colt-python` | .357 Magnum | 6 left | 1.52 mm |
+| SIG P229 | `sig-p229` | .40 S&W | 6 right | 1.63 mm |
+| Colt 1911A | `colt-1911` | .45 Auto | 6 left | 1.82 mm |
+| SIG P220 | `sig-p220` | .45 Auto | 6 left | 2.62 mm |
+
+Only the Beretta 92 was fitted to real scans, and it is the default. The others have the published size and rifling of the real gun, and their marks are borrowed from the Beretta. Real Colts and Hi-Points are rifled in other ways, so their real marks may look different. The [docs page](https://erichare.me/truebore/docs.html#guns) lists the sources. In Rust, any other size can be made by changing the fields of a `Gun`.
 
 ## Settings
 
@@ -77,29 +101,31 @@ let barrel = Barrel::new(2026, 0);
 let first = barrel.fire(0);
 let second = barrel.fire(1);
 
-let result = first.signature().compare(&second.signature());
-println!("{:.2} at rotation {}", result.similarity, result.rotation);
+if let Some(result) = first.signature().compare(&second.signature()) {
+    println!("{:.2} at rotation {}", result.similarity, result.rotation);
+}
 
 std::fs::write("land.x3p", first.lands[0].to_x3p("My first land.")?)?;
 ```
 
-A barrel is named by a seed and a number, and a bullet by its shot. Everything follows from those three numbers, so nothing has to be stored.
+`Barrel::new` makes a Beretta 92, and `Barrel::of` makes any other gun. A barrel is named by a seed and a number, and a bullet by its shot. Everything follows from those, so nothing has to be stored. `compare` gives `None` when the rifling of the two guns differs, because one barrel cannot have fired both.
 
 ## Web API
 
 ```bash
 truebore serve
-curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'
+curl 'http://127.0.0.1:8392/v1/bullets/2026/1/1?gun=colt-1911&mark_height=2'
 ```
 
-The server runs on your own computer. The numbers in an address are the seed, the barrel and the shot.
+The server runs on your own computer. The numbers in an address are the seed, the barrel and the shot. Barrels and shots count from 1, as in the file names. The Rust library counts them from 0.
 
 | Address | What it returns |
 |---|---|
+| `GET /v1/guns` | Every gun with its cartridge, rifling and sizes |
 | `GET /v1/parameters` | Every setting with its range, unit and effect |
 | `GET /v1/barrels/{seed}/{barrel}` | The recipe and land widths of a barrel |
-| `GET /v1/bullets/{seed}/{barrel}/{shot}` | Measurements of the six lands |
-| `GET /v1/bullets/{seed}/{barrel}/{shot}/image.png` | A picture of the six lands |
+| `GET /v1/bullets/{seed}/{barrel}/{shot}` | Measurements of every land |
+| `GET /v1/bullets/{seed}/{barrel}/{shot}/image.png` | A picture of every land |
 | `GET /v1/bullets/{seed}/{barrel}/{shot}/lands/{land}` | Heights of one land in micrometers |
 | `GET /v1/bullets/{seed}/{barrel}/{shot}/lands/{land}/scan.x3p` | The same land as an X3P file |
 | `POST /v1/compare` | Similarity of two bullets, with the true answer |
@@ -110,11 +136,12 @@ The server runs on your own computer. The numbers in an address are the seed, th
 claude mcp add truebore -- truebore mcp
 ```
 
-MCP is the protocol that lets an assistant use outside tools. Once added, you can ask Claude for a barrel with deep marks, see the bullet it fires, and ask how alike two bullets are. The five tools are `list_settings`, `make_barrel`, `fire_bullet`, `compare_bullets` and `save_scans`. Other assistants can run the same `truebore mcp` command.
+MCP is the protocol that lets an assistant use outside tools. Once added, you can ask Claude for a .45 barrel with deep marks, see the bullet it fires, and ask how alike two bullets are. The six tools are `list_guns`, `list_settings`, `make_barrel`, `fire_bullet`, `compare_bullets` and `save_scans`. Other assistants can run the same `truebore mcp` command.
 
 ## What to trust
 
-- The settings were fitted to scans of test fires from 247 Beretta 92 barrels. Other guns, ammunition and scanners may look different.
+- The settings were fitted to scans of test fires from 247 Beretta 92 barrels. The scans come from the [Center for Statistics and Applications in Forensic Evidence](https://forensicstats.org) (CSAFE). Other ammunition and scanners may look different.
+- The marks of every other gun are borrowed from the Beretta and have not been checked against real bullets. Polygonal rifling, as in most Glocks, is not modeled.
 - The simulator passed every realism check on the barrels it was fitted to. On barrels it had never seen, it missed two. Virtual bullets were somewhat harder to match than real ones, and different virtual guns looked less alike than different real ones.
 - The similarity score is a plain correlation, meant for exploring the simulator. It is not a likelihood ratio and has no error rate behind it.
 - Do not use Truebore to estimate error rates for casework.
@@ -123,7 +150,7 @@ MCP is the protocol that lets an assistant use outside tools. Once added, you ca
 
 | Path | What is there |
 |---|---|
-| [`crates/truebore`](crates/truebore) | The simulator. Start with [`barrel.rs`](crates/truebore/src/barrel.rs) and [`recipe.rs`](crates/truebore/src/recipe.rs) |
+| [`crates/truebore`](crates/truebore) | The simulator. Start with [`barrel.rs`](crates/truebore/src/barrel.rs), [`gun.rs`](crates/truebore/src/gun.rs) and [`recipe.rs`](crates/truebore/src/recipe.rs) |
 | [`crates/truebore/data`](crates/truebore/data) | The fitted recipes and the measured shape of real lands |
 | [`crates/truebore-cli`](crates/truebore-cli) | The command, the web API and the MCP server |
 | [`crates/truebore-wasm`](crates/truebore-wasm) | The browser version |
@@ -137,6 +164,10 @@ cargo test --release --workspace
 ```
 
 The second line needs the `wasm32-unknown-unknown` target and `wasm-bindgen-cli` 0.2.130. See [CONTRIBUTING.md](CONTRIBUTING.md) for the details.
+
+## Credits
+
+The Beretta 92 scans behind every recipe come from the [Center for Statistics and Applications in Forensic Evidence](https://forensicstats.org) (CSAFE).
 
 ## License
 

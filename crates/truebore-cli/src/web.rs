@@ -1,7 +1,8 @@
 //! The web API. Every address names what it returns by number, so answers can be cached forever.
 
-use crate::files::png;
-use crate::service::{BarrelReport, BarrelRequest, BulletReport, BulletRequest, CompareRequest, ComparisonReport};
+use crate::service::{
+    BarrelReport, BarrelRequest, BulletReport, BulletRequest, CompareRequest, ComparisonReport, Refused,
+};
 use anyhow::Context;
 use axum::extract::{Path, Query};
 use axum::http::{header, StatusCode};
@@ -11,10 +12,10 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, net::SocketAddr};
 use tokio::net::TcpListener;
-use truebore::{shape_traits, Land, RecipeError, COLUMN_UM, PARAMETERS, ROW_UM};
+use truebore::{shape_traits, Bullet, COLUMN_UM, GUNS, PARAMETERS, ROW_UM};
 
-/// Settings to change, given as `?mark_height=2&pitting=0.1`.
-type Settings = Query<BTreeMap<String, f64>>;
+/// The gun and the settings to change, given as `?gun=colt-1911&mark_height=2`.
+type Options = Query<BTreeMap<String, String>>;
 
 pub async fn serve(addr: SocketAddr) -> anyhow::Result<()> {
     let listener = TcpListener::bind(addr).await.with_context(|| format!("cannot listen on {addr}"))?;
@@ -25,6 +26,7 @@ pub async fn serve(addr: SocketAddr) -> anyhow::Result<()> {
 fn router() -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/v1/guns", get(guns))
         .route("/v1/parameters", get(parameters))
         .route("/v1/barrels/{seed}/{barrel}", get(barrel))
         .route("/v1/bullets/{seed}/{barrel}/{shot}", get(bullet))
@@ -39,8 +41,12 @@ async fn index() -> Json<Value> {
         "name": "Truebore",
         "version": env!("CARGO_PKG_VERSION"),
         "documentation": "https://erichare.me/truebore/docs.html",
-        "try": ["/v1/parameters", "/v1/barrels/2026/0", "/v1/bullets/2026/0/0", "/v1/bullets/2026/0/0/image.png"],
+        "try": ["/v1/guns", "/v1/parameters", "/v1/barrels/2026/1", "/v1/bullets/2026/1/1", "/v1/bullets/2026/1/1/image.png?gun=colt-1911"],
     }))
+}
+
+async fn guns() -> Json<Value> {
+    Json(json!(GUNS))
 }
 
 async fn parameters() -> Json<Value> {
@@ -49,18 +55,18 @@ async fn parameters() -> Json<Value> {
 
 async fn barrel(
     Path((seed, barrel)): Path<(u64, u64)>,
-    Query(settings): Settings,
+    Query(options): Options,
 ) -> Result<Json<BarrelReport>, Problem> {
-    work(move || Ok(Json(BarrelRequest { seed, barrel, settings }.report()?))).await
+    work(move || Ok(Json(named_barrel(seed, barrel, options)?.report()?))).await
 }
 
-async fn bullet(Path(place): Path<(u64, u64, u64)>, Query(settings): Settings) -> Result<Json<BulletReport>, Problem> {
-    work(move || Ok(Json(BulletReport::of(&named(place, settings).fire()?)))).await
+async fn bullet(Path(place): Path<(u64, u64, u64)>, Query(options): Options) -> Result<Json<BulletReport>, Problem> {
+    work(move || Ok(Json(BulletReport::of(&named(place, options)?.fire()?)))).await
 }
 
-async fn image(Path(place): Path<(u64, u64, u64)>, Query(settings): Settings) -> Result<Response, Problem> {
+async fn image(Path(place): Path<(u64, u64, u64)>, Query(options): Options) -> Result<Response, Problem> {
     work(move || {
-        let picture = png(&named(place, settings).fire()?.image())?;
+        let picture = named(place, options)?.fire()?.image().to_png();
         Ok(([(header::CONTENT_TYPE, "image/png")], picture).into_response())
     })
     .await
@@ -69,10 +75,11 @@ async fn image(Path(place): Path<(u64, u64, u64)>, Query(settings): Settings) ->
 /// Heights row by row from the base up, with `null` for lost points.
 async fn heights(
     Path((seed, barrel, shot, land)): Path<(u64, u64, u64, usize)>,
-    Query(settings): Settings,
+    Query(options): Options,
 ) -> Result<Json<Value>, Problem> {
     work(move || {
-        let scan = one_land(&named((seed, barrel, shot), settings), land)?;
+        let mut bullet = named((seed, barrel, shot), options)?.fire()?;
+        let scan = bullet.lands.swap_remove(land_index(&bullet, land)?);
         let rows: Vec<&[f64]> = (0..scan.heights.rows).map(|r| &scan.heights.row(r)[..scan.columns]).collect();
         Ok(Json(json!({
             "simulated": true, "column_um": COLUMN_UM, "row_um": ROW_UM,
@@ -84,12 +91,12 @@ async fn heights(
 
 async fn scan(
     Path((seed, barrel, shot, land)): Path<(u64, u64, u64, usize)>,
-    Query(settings): Settings,
+    Query(options): Options,
 ) -> Result<Response, Problem> {
     work(move || {
-        let scan = one_land(&named((seed, barrel, shot), settings), land)?;
-        let file = scan.to_x3p(&format!("Seed {seed}, barrel {barrel}, shot {shot}, land {land}."))?;
-        let name = format!("attachment; filename=\"SIMULATED-{seed}-{barrel}-{shot}-land{land}.x3p\"");
+        let bullet = named((seed, barrel, shot), options)?.fire()?;
+        let file = bullet.x3p(land_index(&bullet, land)?)?;
+        let name = format!("attachment; filename=\"{}-land{land}.x3p\"", bullet.name());
         Ok(([(header::CONTENT_TYPE, "application/octet-stream".into()), (header::CONTENT_DISPOSITION, name)], file)
             .into_response())
     })
@@ -100,14 +107,22 @@ async fn compare(Json(request): Json<CompareRequest>) -> Result<Json<ComparisonR
     work(move || Ok(Json(request.report()?))).await
 }
 
-fn named((seed, barrel, shot): (u64, u64, u64), settings: BTreeMap<String, f64>) -> BulletRequest {
-    BulletRequest { seed, barrel, shot, settings }
+fn named_barrel(seed: u64, barrel: u64, mut options: BTreeMap<String, String>) -> Result<BarrelRequest, Refused> {
+    let gun = options.remove("gun").unwrap_or_else(|| GUNS[0].id.into());
+    let number = |(name, value): (String, String)| match value.parse() {
+        Ok(number) => Ok((name, number)),
+        Err(_) => Err(Refused(format!("{name} must be a number, not {value}"))),
+    };
+    Ok(BarrelRequest { seed, barrel, gun, settings: options.into_iter().map(number).collect::<Result<_, _>>()? })
 }
 
-/// A land by its number, counting from 1.
-fn one_land(bullet: &BulletRequest, land: usize) -> Result<Land, Problem> {
-    let index = land.checked_sub(1).filter(|&i| i < truebore::LANDS).ok_or(Problem::NoSuchLand)?;
-    Ok(bullet.fire()?.lands.swap_remove(index))
+fn named((seed, barrel, shot): (u64, u64, u64), options: BTreeMap<String, String>) -> Result<BulletRequest, Refused> {
+    Ok(BulletRequest { barrel: named_barrel(seed, barrel, options)?, shot })
+}
+
+/// Where a land is in the bullet. Lands count from 1 in addresses.
+fn land_index(bullet: &Bullet, land: usize) -> Result<usize, Problem> {
+    land.checked_sub(1).filter(|&i| i < bullet.lands.len()).ok_or(Problem::NoSuchLand(bullet.lands.len()))
 }
 
 /// Runs a simulation away from the threads that answer requests.
@@ -116,20 +131,14 @@ async fn work<T: Send + 'static>(job: impl FnOnce() -> Result<T, Problem> + Send
 }
 
 enum Problem {
-    Setting(RecipeError),
-    NoSuchLand,
+    Refused(Refused),
+    NoSuchLand(usize),
     Internal(anyhow::Error),
 }
 
-impl From<RecipeError> for Problem {
-    fn from(error: RecipeError) -> Self {
-        Problem::Setting(error)
-    }
-}
-
-impl From<anyhow::Error> for Problem {
-    fn from(error: anyhow::Error) -> Self {
-        Problem::Internal(error)
+impl From<Refused> for Problem {
+    fn from(error: Refused) -> Self {
+        Problem::Refused(error)
     }
 }
 
@@ -142,8 +151,8 @@ impl From<truebore::X3pError> for Problem {
 impl IntoResponse for Problem {
     fn into_response(self) -> Response {
         let (status, message) = match self {
-            Problem::Setting(error) => (StatusCode::BAD_REQUEST, error.to_string()),
-            Problem::NoSuchLand => (StatusCode::NOT_FOUND, "lands are numbered 1 to 6".into()),
+            Problem::Refused(Refused(message)) => (StatusCode::BAD_REQUEST, message),
+            Problem::NoSuchLand(count) => (StatusCode::NOT_FOUND, format!("lands are numbered 1 to {count}")),
             Problem::Internal(error) => {
                 eprintln!("{error:?}");
                 (StatusCode::INTERNAL_SERVER_ERROR, "the simulation failed".into())

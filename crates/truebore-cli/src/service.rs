@@ -4,32 +4,55 @@
 use rmcp::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use truebore::{Barrel, Bullet, Comparison, Recipe, RecipeError, COLUMN_UM, LANDS};
+use truebore::{Barrel, Bullet, Comparison, Gun, Recipe, RecipeError, COLUMN_UM, GUNS};
 
 /// Names a barrel.
-#[derive(Clone, Debug, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema)]
 pub struct BarrelRequest {
     /// Seed of the set. The same seed always gives the same barrels.
     pub seed: u64,
-    /// Number of the barrel in the set, from 0. Barrels 0 to 4 share a tool, then 5 to 9, and so on.
+    /// Number of the barrel in the set, from 1. Barrels 1 to 5 share a tool, then 6 to 10, and so on.
     pub barrel: u64,
+    /// Short name of the gun, such as colt-1911. The Beretta 92 is the only one fitted to real scans.
+    #[serde(default = "fitted_gun")]
+    pub gun: String,
     /// Settings to change by name. The rest come from a recipe fitted to a real barrel.
     #[serde(default)]
     pub settings: BTreeMap<String, f64>,
 }
 
+fn fitted_gun() -> String {
+    GUNS[0].id.into()
+}
+
 /// Names a bullet.
 #[derive(Clone, Debug, Deserialize, JsonSchema)]
 pub struct BulletRequest {
-    /// Seed of the set. The same seed always gives the same barrels.
-    pub seed: u64,
-    /// Number of the barrel in the set, from 0. Barrels 0 to 4 share a tool, then 5 to 9, and so on.
-    pub barrel: u64,
-    /// Number of the shot from that barrel, from 0.
+    #[serde(flatten)]
+    pub barrel: BarrelRequest,
+    /// Number of the shot from that barrel, from 1.
     pub shot: u64,
-    /// Settings to change by name. The rest come from a recipe fitted to a real barrel.
-    #[serde(default)]
-    pub settings: BTreeMap<String, f64>,
+}
+
+/// Why a request was turned down, in words for the person who made it.
+#[derive(Debug)]
+pub struct Refused(pub String);
+
+impl From<RecipeError> for Refused {
+    fn from(error: RecipeError) -> Self {
+        Refused(error.to_string())
+    }
+}
+
+/// A listed gun by its short name.
+pub fn gun(id: &str) -> Result<&'static Gun, Refused> {
+    let known = || GUNS.iter().map(|g| g.id).collect::<Vec<_>>().join(", ");
+    Gun::find(id).ok_or_else(|| Refused(format!("there is no gun called {id}. Try one of {}", known())))
+}
+
+/// People count from 1 and the library counts from 0.
+fn index(number: u64) -> Result<u64, Refused> {
+    number.checked_sub(1).ok_or_else(|| Refused("barrels and shots are numbered from 1".into()))
 }
 
 /// Names two bullets.
@@ -45,9 +68,10 @@ pub struct CompareRequest {
 #[derive(Debug, Serialize)]
 pub struct BarrelReport {
     simulated: bool,
+    gun: Gun,
     seed: u64,
     barrel: u64,
-    land_widths_um: [f64; LANDS],
+    land_widths_um: Vec<f64>,
     recipe: Recipe,
 }
 
@@ -55,6 +79,8 @@ pub struct BarrelReport {
 #[derive(Debug, Serialize)]
 pub struct BulletReport {
     simulated: bool,
+    gun: Gun,
+    seed: u64,
     barrel: u64,
     shot: u64,
     lands: Vec<LandReport>,
@@ -74,8 +100,10 @@ struct LandReport {
 /// A comparison next to the true answer.
 #[derive(Debug, Serialize)]
 pub struct ComparisonReport {
+    /// Whether the rifling is the same. When it is not, there is nothing to compare.
+    same_class: bool,
     #[serde(flatten)]
-    comparison: Comparison,
+    comparison: Option<Comparison>,
     same_barrel: bool,
     /// The rotation that lines the lands up, when one barrel fired both.
     true_rotation: Option<usize>,
@@ -83,37 +111,38 @@ pub struct ComparisonReport {
 }
 
 impl BarrelRequest {
-    pub fn make(&self) -> Result<Barrel, RecipeError> {
-        let recipe = Recipe::of_barrel(self.seed, self.barrel).with(&self.settings)?;
-        Ok(Barrel::with_recipe(self.seed, self.barrel, recipe))
+    pub fn make(&self) -> Result<Barrel, Refused> {
+        let index = index(self.barrel)?;
+        let recipe = Recipe::of_barrel(self.seed, index).with(&self.settings)?;
+        Ok(Barrel::with_recipe(gun(&self.gun)?, self.seed, index, recipe))
     }
 
-    pub fn report(&self) -> Result<BarrelReport, RecipeError> {
+    pub fn report(&self) -> Result<BarrelReport, Refused> {
         let barrel = self.make()?;
         Ok(BarrelReport {
             simulated: true,
+            gun: *barrel.gun(),
             seed: self.seed,
             barrel: self.barrel,
-            land_widths_um: std::array::from_fn(|l| barrel.land_width(l)),
+            land_widths_um: (0..barrel.gun().lands).map(|l| barrel.land_width(l)).collect(),
             recipe: barrel.recipe().clone(),
         })
     }
 }
 
 impl BulletRequest {
-    pub fn fire(&self) -> Result<Bullet, RecipeError> {
-        let BulletRequest { seed, barrel, shot, settings } = self.clone();
-        Ok(BarrelRequest { seed, barrel, settings }.make()?.fire(shot))
+    pub fn fire(&self) -> Result<Bullet, Refused> {
+        Ok(self.barrel.make()?.fire(index(self.shot)?))
     }
 }
 
 impl CompareRequest {
-    pub fn report(&self) -> Result<ComparisonReport, RecipeError> {
+    pub fn report(&self) -> Result<ComparisonReport, Refused> {
         let (first, second) = (self.first.fire()?, self.second.fire()?);
         // Changed settings make another barrel, even under the same number.
-        let name = |b: &BulletRequest| (b.seed, b.barrel, b.settings.clone());
-        let same_barrel = name(&self.first) == name(&self.second);
+        let same_barrel = self.first.barrel == self.second.barrel;
         Ok(ComparisonReport {
+            same_class: first.gun.same_class(&second.gun),
             comparison: first.signature().compare(&second.signature()),
             same_barrel,
             true_rotation: same_barrel.then(|| first.true_rotation(&second)),
@@ -136,6 +165,13 @@ impl BulletReport {
                 measured: measured as f64 / (land.heights.rows * (right - left)) as f64,
             }
         });
-        BulletReport { simulated: true, barrel: bullet.barrel, shot: bullet.shot, lands: lands.collect() }
+        BulletReport {
+            simulated: true,
+            gun: bullet.gun,
+            seed: bullet.seed,
+            barrel: bullet.barrel + 1,
+            shot: bullet.shot + 1,
+            lands: lands.collect(),
+        }
     }
 }

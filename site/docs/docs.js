@@ -74,6 +74,7 @@ function draw(figure, p, view, value) {
     waiting.set(id, { figure, done });
     worker.postMessage({
       job: "preview",
+      gun: "beretta-92",
       id,
       view,
       recipe: { ...typical, ...STAGE[p.name], [p.name]: value },
@@ -172,7 +173,19 @@ function settingCard(p) {
   return card;
 }
 
-function build({ settings, shape, typical: middle }) {
+function build({ guns, settings, shape, typical: middle }) {
+  for (const g of guns) {
+    const cells = [
+      element(g.fitted ? "b" : "span", { textContent: g.name }),
+      element("code", { textContent: g.id }),
+      g.cartridge,
+      `${g.lands} ${g.twist}`,
+      `${(g.land_um / 1000).toFixed(2)} mm`,
+      `${g.bore_mm} mm`,
+      `${g.groove_mm} mm`,
+    ];
+    $("guntable").append(element("tr", {}, ...cells.map((c) => element("td", {}, c))));
+  }
   typical = middle;
   $("loading").remove();
   for (const [group, [title, about]] of Object.entries(GROUPS)) {

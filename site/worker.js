@@ -1,75 +1,135 @@
 // Runs the simulator away from the page, so the page stays smooth while it works.
-import init, { Gun, parameters } from "./pkg/truebore_wasm.js";
+//
+// Every barrel and bullet is named by gun, seed and number, so any of them can be made again in a
+// moment. Only what is small is kept, which is why a set can be as large as anyone likes.
+import init, { Archive, Barrel, parameters, table_header } from "./pkg/truebore_wasm.js";
 
 const loaded = init();
 /** Seed of the barrel pictured in the documentation. */
 const EXAMPLE = 13;
-/** Every bullet of the set, kept for comparison and for saving. */
-const shots = [];
+/** The line patterns of every bullet so far, for comparison, and its lines of lands.csv. */
+const signatures = [];
+const rows = [];
+let stopped = false;
+/** The barrels used last. */
+const barrels = new Map();
+const KEPT_BARRELS = 4;
+
+function barrelAt({ gun, seed, barrel }) {
+  const key = `${gun} ${seed} ${barrel}`;
+  const made = barrels.get(key) ?? new Barrel(gun, seed, barrel, "");
+  barrels.delete(key);
+  barrels.set(key, made);
+  if (barrels.size > KEPT_BARRELS) {
+    const [oldest, unused] = barrels.entries().next().value;
+    barrels.delete(oldest);
+    unused.free();
+  }
+  return made;
+}
 
 const jobs = {
-  /** Makes a whole set, one barrel at a time, and scores each bullet against all before it. */
-  set({ seed, barrels, perBarrel }) {
-    for (let b = 0; b < barrels; b++) {
-      const gun = new Gun(seed, b, "");
-      const marks = gun.marks();
-      postMessage({ kind: "barrel", index: b, widths: gun.widths(), marks }, [marks.buffer]);
-      for (let s = 0; s < perBarrel; s++) {
-        const index = shots.length;
-        const shot = gun.fire(s);
-        const scores = shots.map((other) => other.similarity(shot));
-        shots.push(shot);
-        const heights = shot.heights();
-        const edges = shot.edges();
-        postMessage(
-          {
-            kind: "bullet",
-            index,
-            roll: shot.roll,
-            edges: Array.from({ length: 6 }, (_, l) => [edges[2 * l], edges[2 * l + 1]]),
-            radii: shot.radii(),
-            heights,
-            scores,
-          },
-          [heights.buffer],
-        );
-      }
-      gun.free();
+  /** The marks on one barrel. */
+  barrel({ index, place }) {
+    const barrel = barrelAt(place);
+    const heights = barrel.marks();
+    postMessage({ kind: "barrel", index, widths: barrel.widths(), heights }, [heights.buffer]);
+  },
+
+  /** Fires a bullet. The first time, it is also scored against every bullet before it. A brief answer leaves out the heights. */
+  bullet({ index, place, brief }) {
+    const bullet = barrelAt(place).fire(place.shot);
+    let scores;
+    if (index === signatures.length) {
+      const signature = bullet.signature();
+      scores = Float32Array.from(signatures, (other) => other.similarity(signature) ?? NaN);
+      signatures.push(signature);
+      rows.push(bullet.rows());
     }
-    postMessage({ kind: "done" });
+    const heights = brief ? undefined : bullet.heights();
+    const edges = bullet.edges();
+    postMessage(
+      {
+        kind: "bullet",
+        index,
+        roll: bullet.roll,
+        edges: Array.from({ length: edges.length / 2 }, (_, l) => [edges[2 * l], edges[2 * l + 1]]),
+        radii: bullet.radii(),
+        heights,
+        scores,
+      },
+      brief ? [] : [heights.buffer],
+    );
+    bullet.free();
   },
 
   /** One land as an X3P file. */
-  save({ index, land }) {
-    postMessage({ kind: "file", index, land, bytes: shots[index].x3p(land) });
+  land({ place, land, name }) {
+    const bullet = barrelAt(place).fire(place.shot);
+    postMessage({ kind: "file", name, blob: new Blob([bullet.x3p(land)]) });
+    bullet.free();
   },
 
-  /** Every setting, for the documentation. */
+  /** Any number of bullets in one zip file, with their scans, pictures and true answers. */
+  async archive({ places, name }) {
+    const archive = new Archive();
+    const pieces = [];
+    stopped = false;
+    for (const place of places) {
+      const bullet = barrelAt(place).fire(place.shot);
+      // A blob can wait on disk, so a large file does not fill the memory.
+      pieces.push(new Blob([archive.add(bullet)]));
+      bullet.free();
+      postMessage({ kind: "progress", done: pieces.length, total: places.length });
+      // Lets other requests in between two bullets.
+      await new Promise((next) => setTimeout(next));
+      if (stopped) return postMessage({ kind: "stopped" });
+    }
+    pieces.push(archive.finish());
+    postMessage({ kind: "file", name, blob: new Blob(pieces, { type: "application/zip" }) });
+  },
+
+  /** Ends the zip file that is being made. */
+  stop() {
+    stopped = true;
+  },
+
+  /** The true answers for every bullet so far. */
+  table({ name }) {
+    postMessage({ kind: "file", name, blob: new Blob([table_header(), ...rows], { type: "text/csv" }) });
+  },
+
+  /** Every gun and every setting. */
   parameters() {
     postMessage({ kind: "parameters", ...JSON.parse(parameters()) });
   },
 
   /** Pictures that show what one setting does. Everything else is held still. */
-  preview({ id, recipe, view }) {
-    const gun = new Gun(EXAMPLE, 0, JSON.stringify(recipe));
-    const lands = [0, 1, 2, 3, 4, 5];
-    const make = {
-      marks: () => [gun.picture(0)],
-      lands: () => lands.map((l) => gun.picture(l)),
+  preview({ id, gun, recipe, view }) {
+    const make = (index) => new Barrel(gun, EXAMPLE, index, JSON.stringify(recipe));
+    const barrel = make(0);
+    const lands = Array.from(barrel.widths(), (_, l) => l);
+    const views = {
+      marks: () => [barrel.picture(0)],
+      lands: () => lands.map((l) => barrel.picture(l)),
       bullet: () => {
-        const shot = gun.fire(0);
-        return lands.map((l) => shot.picture(l));
+        const bullet = barrel.fire(0);
+        return lands.map((l) => bullet.picture(l));
       },
-      barrels: () => [gun.picture(0), new Gun(EXAMPLE, 1, JSON.stringify(recipe)).picture(0)],
-      scan: () => [gun.fire(0).picture(0)],
-      shots: () => [0, 1, 2].map((s) => gun.fire(s).picture(0)),
-    }[view];
-    const pictures = make().map((p) => ({ width: p.width, rgba: p.rgba() }));
+      barrels: () => [barrel.picture(0), make(1).picture(0)],
+      scan: () => [barrel.fire(0).picture(0)],
+      shots: () => [0, 1, 2].map((s) => barrel.fire(s).picture(0)),
+    };
+    const pictures = views[view]().map((p) => ({ width: p.width, rgba: p.rgba() }));
     postMessage({ kind: "preview", id, pictures });
   },
 };
 
 onmessage = async ({ data }) => {
   await loaded;
-  jobs[data.job](data);
+  try {
+    await jobs[data.job](data);
+  } catch (error) {
+    postMessage({ kind: "problem", text: error.message });
+  }
 };

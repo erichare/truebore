@@ -36,7 +36,7 @@ pub(crate) fn stream(seed: u64, part: Part, place: &[u64]) -> Pcg64 {
 }
 
 /// The SplitMix64 finalizer, which spreads nearby seeds far apart.
-fn mix(word: u64) -> u64 {
+pub(crate) fn mix(word: u64) -> u64 {
     let mut z = word.wrapping_add(0x9e37_79b9_7f4a_7c15);
     z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);

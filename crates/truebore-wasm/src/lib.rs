@@ -1,103 +1,164 @@
 //! Truebore for web pages. The hosted tool and the live documentation both run on this.
 
+mod archive;
+
 use serde_json::json;
-use truebore::{shape_traits, Barrel, Bullet, Grid, Image, Recipe, Signature, COLS, COLUMN_UM, LANDS, PARAMETERS};
+use truebore::{shape_traits, Grid, Image, Recipe, COLUMN_UM, GUNS, PARAMETERS, TABLE_HEADER};
 use wasm_bindgen::prelude::*;
 
-/// Every setting with its range and meaning, the middle fitted recipe, and the measured land shape,
-/// as JSON.
+/// Every gun, every setting with its range and meaning, the middle fitted recipe, and the measured
+/// land shape, as JSON.
 #[wasm_bindgen]
 pub fn parameters() -> String {
-    json!({ "settings": PARAMETERS, "typical": Recipe::typical(), "shape": shape_traits() }).to_string()
+    json!({ "guns": GUNS, "settings": PARAMETERS, "typical": Recipe::typical(), "shape": shape_traits() }).to_string()
 }
 
 /// A virtual barrel.
 #[wasm_bindgen]
-pub struct Gun(Barrel);
+pub struct Barrel(truebore::Barrel);
 
 #[wasm_bindgen]
-impl Gun {
-    /// Makes barrel number `index` of a set. `recipe` is a full recipe as JSON, or empty to use the
-    /// one that belongs to this barrel.
+impl Barrel {
+    /// Makes barrel number `index` of a set, counting from 0. `recipe` is a full recipe as JSON, or
+    /// empty to use the one that belongs to this barrel.
     #[wasm_bindgen(constructor)]
-    pub fn new(seed: u32, index: u32, recipe: &str) -> Result<Gun, JsError> {
+    pub fn new(gun: &str, seed: u32, index: u32, recipe: &str) -> Result<Barrel, JsError> {
+        let gun = truebore::Gun::find(gun).ok_or_else(|| JsError::new("there is no such gun"))?;
         let (seed, index) = (seed.into(), index.into());
         if recipe.is_empty() {
-            return Ok(Gun(Barrel::new(seed, index)));
+            return Ok(Barrel(truebore::Barrel::of(gun, seed, index)));
         }
         // Setting each value by name checks its range.
         let changes = serde_json::from_str(recipe)?;
-        Ok(Gun(Barrel::with_recipe(seed, index, Recipe::typical().with(&changes)?)))
+        Ok(Barrel(truebore::Barrel::with_recipe(gun, seed, index, Recipe::typical().with(&changes)?)))
     }
 
     /// Width of each land in micrometers.
     pub fn widths(&self) -> Vec<f64> {
-        (0..LANDS).map(|l| self.0.land_width(l)).collect()
+        (0..self.0.gun().lands).map(|l| self.0.land_width(l)).collect()
     }
 
-    /// The marks on the six lands, one after another, in micrometers.
+    /// The marks on the lands, one land after another, in micrometers.
     pub fn marks(&self) -> Vec<f32> {
-        floats((0..LANDS).map(|l| self.0.land_marks(l)))
+        floats((0..self.0.gun().lands).map(|l| self.0.land_marks(l)))
     }
 
     /// A picture of the marks on one land.
     pub fn picture(&self, land: usize) -> Picture {
-        let half = (self.0.land_width(land) / COLUMN_UM / 2.0) as usize;
-        Picture(Image::of(&self.0.land_marks(land), COLS / 2 - half..COLS / 2 + half))
+        let marks = self.0.land_marks(land);
+        let (middle, half) = (marks.cols / 2, (self.0.land_width(land) / COLUMN_UM / 2.0) as usize);
+        Picture(Image::of(&marks, middle - half..middle + half))
     }
 
-    /// Fires the barrel and scans the bullet.
-    pub fn fire(&self, shot: u32) -> Shot {
-        let bullet = self.0.fire(shot.into());
-        Shot { signature: bullet.signature(), bullet }
+    /// Fires the barrel and scans the bullet. Shots count from 0.
+    pub fn fire(&self, shot: u32) -> Bullet {
+        Bullet(self.0.fire(shot.into()))
     }
 }
 
 /// A fired bullet.
 #[wasm_bindgen]
-pub struct Shot {
-    bullet: Bullet,
-    signature: Signature,
-}
+pub struct Bullet(truebore::Bullet);
 
 #[wasm_bindgen]
-impl Shot {
+impl Bullet {
     /// The barrel land that pressed the bullet's first land, counting from 0.
     #[wasm_bindgen(getter)]
     pub fn roll(&self) -> usize {
-        self.bullet.roll
+        self.0.roll
     }
 
     /// A picture of the scan pressed by one land of the barrel.
     pub fn picture(&self, barrel_land: usize) -> Picture {
-        Picture(self.bullet.lands[(barrel_land + LANDS - self.bullet.roll) % LANDS].image())
+        let count = self.0.lands.len();
+        Picture(self.0.lands[(barrel_land + count - self.0.roll) % count].image())
     }
 
-    /// Heights of the six lands, one after another, with each land's curve taken out.
+    /// Heights of the lands, one after another, with each land's curve taken out.
     pub fn heights(&self) -> Vec<f32> {
-        floats(self.bullet.lands.iter().map(|land| land.flattened()))
+        floats(self.0.lands.iter().map(|land| land.flattened()))
     }
 
     /// Columns of the left and right groove of each land.
     pub fn edges(&self) -> Vec<u32> {
-        self.bullet.lands.iter().flat_map(|l| [l.edges.0 as u32, l.edges.1 as u32]).collect()
+        self.0.lands.iter().flat_map(|l| [l.edges.0 as u32, l.edges.1 as u32]).collect()
     }
 
     /// Radius of each land's curve in millimeters.
     pub fn radii(&self) -> Vec<f64> {
-        self.bullet.lands.iter().map(|l| l.radius()).collect()
+        self.0.lands.iter().map(|l| l.radius()).collect()
     }
 
-    /// How alike two bullets are, from the best rotation of six land correlations.
-    pub fn similarity(&self, other: &Shot) -> f64 {
-        self.signature.compare(&other.signature).similarity
+    /// What is needed to compare this bullet with others. It takes far less memory than the bullet.
+    pub fn signature(&self) -> Signature {
+        Signature(self.0.signature())
+    }
+
+    /// The true answers for each land, as lines of `lands.csv`.
+    pub fn rows(&self) -> String {
+        self.0.rows()
     }
 
     /// One land as an X3P file. Its metadata says SIMULATED.
     pub fn x3p(&self, land: usize) -> Result<Vec<u8>, JsError> {
-        let scan = self.bullet.lands.get(land).ok_or_else(|| JsError::new("lands are numbered 0 to 5"))?;
-        Ok(scan.to_x3p(&format!("Barrel {}, shot {}, land {}.", self.bullet.barrel, self.bullet.shot, land + 1))?)
+        Ok(self.0.x3p(land)?)
     }
+}
+
+/// The line patterns of a bullet.
+#[wasm_bindgen]
+pub struct Signature(truebore::Signature);
+
+#[wasm_bindgen]
+impl Signature {
+    /// How alike two bullets are, from the best rotation of the land correlations. Nothing when the
+    /// rifling of the two guns differs.
+    pub fn similarity(&self, other: &Signature) -> Option<f64> {
+        self.0.compare(&other.0).map(|c| c.similarity)
+    }
+}
+
+/// Bullets as one zip file, with their X3P scans, pictures and `lands.csv`. Join the pieces in order.
+#[wasm_bindgen]
+pub struct Archive {
+    zip: archive::Archive,
+    table: String,
+}
+
+#[wasm_bindgen]
+impl Archive {
+    #[wasm_bindgen(constructor)]
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Archive {
+        Archive { zip: archive::Archive::default(), table: TABLE_HEADER.into() }
+    }
+
+    /// The next piece, holding every file of a bullet.
+    pub fn add(&mut self, bullet: &Bullet) -> Result<Vec<u8>, JsError> {
+        self.table += &bullet.0.rows();
+        let mut piece = Vec::new();
+        for (name, data) in bullet.0.files()? {
+            piece.extend(self.zip.add(&name, &data).ok_or_else(full)?);
+        }
+        Ok(piece)
+    }
+
+    /// The last piece.
+    pub fn finish(&mut self) -> Result<Vec<u8>, JsError> {
+        let mut piece = self.zip.add("lands.csv", self.table.as_bytes()).ok_or_else(full)?;
+        piece.extend(self.zip.finish());
+        Ok(piece)
+    }
+}
+
+fn full() -> JsError {
+    JsError::new("One zip file holds 4 GB, about 850 bullets. Use the truebore command for larger sets.")
+}
+
+/// The first line of `lands.csv`.
+#[wasm_bindgen]
+pub fn table_header() -> String {
+    TABLE_HEADER.into()
 }
 
 fn floats(grids: impl Iterator<Item = Grid>) -> Vec<f32> {

@@ -108,7 +108,7 @@ p {
   right: var(--gap);
   bottom: var(--gap);
   width: fit-content;
-  max-width: min(1120px, calc(100vw - 2 * var(--gap)));
+  max-width: min(1340px, calc(100vw - 2 * var(--gap)));
   margin-inline: auto;
   padding: 14px 16px 12px;
   display: grid;
@@ -152,7 +152,7 @@ body:not(.open) #side {
 @media (min-width: 1000px) {
   .open #dock {
     right: calc(clamp(360px, 31vw, 480px) + 2 * var(--gap));
-    max-width: min(1120px, calc(100vw - clamp(360px, 31vw, 480px) - 3 * var(--gap)));
+    max-width: min(1340px, calc(100vw - clamp(360px, 31vw, 480px) - 3 * var(--gap)));
   }
 }
 @media (max-width: 999px) {
@@ -299,7 +299,7 @@ input[type="range"] {
 }
 .lands {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--across, 6), minmax(0, 1fr));
   gap: 10px;
 }
 .lands button {
@@ -345,7 +345,7 @@ input[type="range"] {
     width: 76px;
   }
   .lands {
-    grid-template-columns: repeat(6, 112px);
+    grid-template-columns: repeat(var(--across, 6), 112px);
     overflow-x: auto;
     scrollbar-width: none;
   }
@@ -481,5 +481,89 @@ li + li {
   #tabs button,
   #tabs a {
     padding-inline: 12px;
+  }
+}
+
+.empty > :not(h2, .none),
+:not(.empty) > .none {
+  display: none;
+}
+.none {
+  display: grid;
+  gap: 14px;
+  justify-items: start;
+}
+#gun {
+  max-width: 200px;
+}
+h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+input[type="number"] {
+  width: 76px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 14px;
+  background: #ffffff1c;
+  color: inherit;
+  font: inherit;
+}
+#rows summary {
+  padding: 11px 2px;
+  border-top: 1px solid var(--line);
+  cursor: pointer;
+}
+#rows summary span {
+  float: right;
+  color: var(--muted);
+}
+#rows details > div {
+  padding-bottom: 14px;
+}
+#rows button {
+  min-height: 34px;
+  margin: 0 8px 6px 0;
+  padding: 4px 13px;
+  font-size: 13.5px;
+}
+#rows table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+#rows caption {
+  padding-bottom: 4px;
+  color: var(--muted);
+  text-align: left;
+}
+#rows th {
+  color: var(--muted);
+  font-weight: 400;
+  text-align: left;
+}
+#rows th[scope] {
+  padding-top: 10px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+#rows th[scope] button {
+  margin: 0 0 0 10px;
+}
+#rows td button {
+  margin: 1px 0;
+}
+.glass a {
+  color: inherit;
+}
+@media (max-width: 760px) {
+  #gun {
+    width: 150px;
+  }
+  #tabs a[href*="github"] {
+    display: none;
   }
 }

@@ -2,7 +2,7 @@
 
 use crate::bullet::{Bullet, Land};
 use crate::grid::Grid;
-use crate::{COLUMN_UM, LANDS, ROW_UM};
+use crate::{COLUMN_UM, ROW_UM};
 use std::ops::Range;
 
 /// An RGB picture, three bytes per pixel, top row first.
@@ -70,9 +70,9 @@ impl Land {
 }
 
 impl Bullet {
-    /// All six lands in one picture, two rows of three.
+    /// All lands in one picture, in two rows.
     pub fn image(&self) -> Image {
-        Image::sheet(&self.lands.iter().map(Land::image).collect::<Vec<_>>(), LANDS / 2)
+        Image::sheet(&self.lands.iter().map(Land::image).collect::<Vec<_>>(), self.lands.len().div_ceil(2))
     }
 }
 

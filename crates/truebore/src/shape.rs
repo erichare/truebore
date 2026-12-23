@@ -5,7 +5,6 @@
 //! how much.
 
 use crate::random::normal;
-use crate::LANDS;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -23,9 +22,9 @@ pub(crate) struct Spread {
 
 impl Spread {
     /// A value for each land of one gun.
-    pub fn lands(&self, rng: &mut impl Rng) -> [f64; LANDS] {
+    pub fn lands(&self, count: usize, rng: &mut impl Rng) -> Vec<f64> {
         let gun = self.middle + self.gun * normal(rng);
-        std::array::from_fn(|_| gun + self.land * normal(rng))
+        (0..count).map(|_| gun + self.land * normal(rng)).collect()
     }
 
     /// That land's value on one shot.
@@ -43,7 +42,7 @@ impl Spread {
 }
 
 /// One value of each feature. Holds spreads, a gun's lands, or the values on one shot.
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize)]
 pub(crate) struct Traits<T> {
     pub right_height: T,
     pub right_rise: T,
@@ -54,17 +53,17 @@ pub(crate) struct Traits<T> {
     pub lean: T,
 }
 
-impl<T: Copy> Traits<T> {
+impl<T> Traits<T> {
     /// Combines each feature with the same feature of another set.
-    pub fn with<A: Copy, B>(&self, other: &Traits<A>, mut f: impl FnMut(T, A) -> B) -> Traits<B> {
+    pub fn with<A, B>(&self, other: &Traits<A>, mut f: impl FnMut(&T, &A) -> B) -> Traits<B> {
         Traits {
-            right_height: f(self.right_height, other.right_height),
-            right_rise: f(self.right_rise, other.right_rise),
-            left_height: f(self.left_height, other.left_height),
-            left_rise: f(self.left_rise, other.left_rise),
-            width: f(self.width, other.width),
-            radius: f(self.radius, other.radius),
-            lean: f(self.lean, other.lean),
+            right_height: f(&self.right_height, &other.right_height),
+            right_rise: f(&self.right_rise, &other.right_rise),
+            left_height: f(&self.left_height, &other.left_height),
+            left_rise: f(&self.left_rise, &other.left_rise),
+            width: f(&self.width, &other.width),
+            radius: f(&self.radius, &other.radius),
+            lean: f(&self.lean, &other.lean),
         }
     }
 }
@@ -105,13 +104,14 @@ pub(crate) struct Foot {
 
 impl Foot {
     /// The wide shape of each land of one gun.
-    pub fn lands(&self, rng: &mut impl Rng) -> [Vec<f64>; LANDS] {
+    pub fn lands(&self, count: usize, rng: &mut impl Rng) -> Vec<Vec<f64>> {
         let gun = mixture(&self.gun, rng);
-        std::array::from_fn(|_| {
+        let shape = |_| {
             let land = &self.lands[rng.random_range(0..self.lands.len())];
-            let shape = |i: usize| self.mean[i] + (gun[i] + land[i]).clamp(self.low[i], self.high[i]);
-            (0..self.x.len()).map(shape).collect()
-        })
+            let height = |i: usize| self.mean[i] + (gun[i] + land[i]).clamp(self.low[i], self.high[i]);
+            (0..self.x.len()).map(height).collect()
+        };
+        (0..count).map(shape).collect()
     }
 
     /// That shape with one shot's change added.

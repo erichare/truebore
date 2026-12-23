@@ -31,6 +31,7 @@
     <div class="layout">
       <nav id="contents" aria-label="On this page">
         <a href="#start">Start</a>
+        <a href="#guns">Guns</a>
         <a href="#bullet">How a bullet is made</a>
         <div id="index"></div>
         <a href="#shape">Measured shape</a>
@@ -65,12 +66,61 @@ truebore parameters</code></pre>
           </p>
         </section>
 
+        <section id="guns">
+          <h2>Guns</h2>
+          <pre><code>truebore guns
+truebore fire --out colts --gun colt-1911 --barrels 5</code></pre>
+          <p>
+            The gun sets the number of lands, their width, the way they turn, and the size of the bullet. The
+            fine marks come from the 38 settings below.
+          </p>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Gun</th>
+                  <th>Name in commands</th>
+                  <th>Cartridge</th>
+                  <th>Lands</th>
+                  <th>Land width</th>
+                  <th>Bore</th>
+                  <th>Groove</th>
+                </tr>
+              </thead>
+              <tbody id="guntable"></tbody>
+            </table>
+          </div>
+          <p>
+            <b>Only the Beretta 92 was fitted to real scans.</b> Every other gun has the published size and
+            rifling of the real model, with marks borrowed from the Beretta. Those marks have not been checked
+            against real bullets. Makers also
+            <a href="https://afte.org/wp-content/uploads/2024/09/2011_43_1_45_Smith.pdf"
+              >cut rifling in different ways</a
+            >. Hi-Point presses a button through the bore, and Smith &amp; Wesson has rifled revolvers with an
+            electrochemical process since 1995. The real marks of those guns may look different.
+          </p>
+          <p>
+            Lands, twist and land width come from the FBI's General Rifling Characteristics tables, as
+            <a href="https://mrsklattscience.weebly.com/firearms-and-toolmarks.html">copied for a class</a>.
+            They give a range for each width, and Truebore uses the middle. Bore and groove are the
+            <a href="https://saami.org/wp-content/uploads/2018/01/205.pdf">SAAMI figures for the cartridge</a
+            >, except .45 Auto, which was read from
+            <a href="https://en.wikipedia.org/wiki/.45_ACP">Wikipedia</a>.
+          </p>
+          <p>
+            Two bullets are only compared when their rifling is the same. When it differs, one barrel cannot
+            have fired both, and Truebore says so instead of giving a score. Polygonal rifling, as in most
+            Glocks, is not modeled. In Rust, any other size can be made by changing the fields of a
+            <code>Gun</code>.
+          </p>
+        </section>
+
         <section id="bullet">
           <h2>How a bullet is made</h2>
           <ol>
             <li>
-              <b>The bore.</b> Each of the six lands gets a pattern of lines from the rifling tool, with pits
-              and tears in the steel. Part of the pattern belongs to the tool, so the next barrels share it.
+              <b>The bore.</b> Each land gets a pattern of lines from the rifling tool, with pits and tears in
+              the steel. Part of the pattern belongs to the tool, so the next barrels share it.
             </li>
             <li>
               <b>The shot.</b> The lands press those lines into the bullet. Every shot adds marks of its own
@@ -97,8 +147,8 @@ truebore parameters</code></pre>
             In the sections below every setting starts at its middle fitted value, and only the one shown
             changes. A few need another setting moved to be seen, and those say so. The barrel and the shot
             stay the same, so any difference in the pictures comes from that setting. Dark and light show
-            slopes, as if lit from the left. Each land is about 1.9 mm wide and 0.66 mm tall, with the base of
-            the bullet at the bottom.
+            slopes, as if lit from the left. These are Beretta 92 lands. Each is about 1.9 mm wide and 0.66 mm
+            tall, with the base of the bullet at the bottom.
           </p>
           <p id="loading">Loading the simulator.</p>
         </section>
@@ -107,7 +157,8 @@ truebore parameters</code></pre>
           <h2>Measured shape</h2>
           <p>
             Seven more numbers give each land its overall form. They are not settings. Every barrel draws them
-            from measurements of real guns, then each land and each scan varies a little around them.
+            from measurements of real Berettas, then each land and each scan varies a little around them. For
+            another gun, the width and the radius are scaled to its size.
           </p>
           <div class="scroll">
             <table>
@@ -133,24 +184,28 @@ let barrel = Barrel::new(2026, 0);
 let first = barrel.fire(0);
 let second = barrel.fire(1);
 
-let result = first.signature().compare(&amp;second.signature());
-println!("{:.2} at rotation {}", result.similarity, result.rotation);
+if let Some(result) = first.signature().compare(&amp;second.signature()) {
+    println!("{:.2} at rotation {}", result.similarity, result.rotation);
+}
 
 std::fs::write("land.x3p", first.lands[0].to_x3p("My first land.")?)?;</code></pre>
           <p>
-            A barrel is named by a seed and a number, and a bullet by its shot. Nothing is stored between
-            calls. The <a href="api/truebore/">Rust reference</a> covers every type. To change settings, start
-            from <code>Recipe::typical()</code> and pass the result to <code>Barrel::with_recipe</code>.
+            <code>Barrel::new</code> makes a Beretta 92, and <code>Barrel::of</code> makes any other gun. A
+            barrel is named by a seed and a number, and a bullet by its shot, both counted from 0. Nothing is
+            stored between calls. The <a href="api/truebore/">Rust reference</a> covers every type. To change
+            settings, start from <code>Recipe::typical()</code> and pass the result to
+            <code>Barrel::with_recipe</code>.
           </p>
         </section>
 
         <section id="web-api">
           <h2>Web API</h2>
           <pre><code>truebore serve
-curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'</code></pre>
+curl 'http://127.0.0.1:8392/v1/bullets/2026/1/1?gun=colt-1911&amp;mark_height=2'</code></pre>
           <p>
             The server runs on your own computer and listens on port 8392. The three numbers in an address are
-            the seed, the barrel and the shot. Add any setting to the end of the address to change it.
+            the seed, the barrel and the shot. Barrels and shots count from 1, as in the file names. Add
+            <code>gun</code> or any setting to the end of the address to change it.
           </p>
           <div class="scroll">
             <table>
@@ -162,6 +217,10 @@ curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'</code></pre>
               </thead>
               <tbody>
                 <tr>
+                  <td><code>GET /v1/guns</code></td>
+                  <td>Every gun with its cartridge, rifling and sizes</td>
+                </tr>
+                <tr>
                   <td><code>GET /v1/parameters</code></td>
                   <td>Every setting with its range, unit and effect</td>
                 </tr>
@@ -171,11 +230,11 @@ curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'</code></pre>
                 </tr>
                 <tr>
                   <td><code>GET /v1/bullets/{seed}/{barrel}/{shot}</code></td>
-                  <td>Measurements of the six lands</td>
+                  <td>Measurements of every land</td>
                 </tr>
                 <tr>
                   <td><code>GET …/{shot}/image.png</code></td>
-                  <td>A picture of the six lands</td>
+                  <td>A picture of every land</td>
                 </tr>
                 <tr>
                   <td><code>GET …/{shot}/lands/{land}</code></td>
@@ -193,7 +252,7 @@ curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'</code></pre>
             </table>
           </div>
           <pre><code>curl http://127.0.0.1:8392/v1/compare -H 'content-type: application/json' \
-  -d '{"first":{"seed":2026,"barrel":0,"shot":0},"second":{"seed":2026,"barrel":0,"shot":1}}'</code></pre>
+  -d '{"first":{"seed":2026,"barrel":1,"shot":1},"second":{"seed":2026,"barrel":1,"shot":2}}'</code></pre>
         </section>
 
         <section id="mcp">
@@ -202,7 +261,7 @@ curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'</code></pre>
           <p>
             MCP is the protocol that lets an assistant use outside tools. This line adds Truebore to Claude
             Code. Other assistants need the same command, <code>truebore mcp</code>. You can then ask for a
-            barrel with deep marks, see the six lands of a bullet it fires, and ask how alike two bullets are.
+            .45 barrel with deep marks, see the lands of a bullet it fires, and ask how alike two bullets are.
           </p>
           <div class="scroll">
             <table>
@@ -213,6 +272,10 @@ curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'</code></pre>
                 </tr>
               </thead>
               <tbody>
+                <tr>
+                  <td><code>list_guns</code></td>
+                  <td>Lists the guns with their cartridge, rifling and sizes</td>
+                </tr>
                 <tr>
                   <td><code>list_settings</code></td>
                   <td>Lists the 38 settings and what each one does</td>
@@ -231,7 +294,7 @@ curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'</code></pre>
                 </tr>
                 <tr>
                   <td><code>save_scans</code></td>
-                  <td>Writes six X3P files to a new folder on your computer</td>
+                  <td>Writes one X3P file per land to a new folder on your computer</td>
                 </tr>
               </tbody>
             </table>
@@ -246,8 +309,16 @@ curl 'http://127.0.0.1:8392/v1/bullets/2026/0/0?mark_height=2'</code></pre>
           </p>
           <ul>
             <li>
-              The settings were fitted to scans of test fires from 247 Beretta 92 barrels. Other guns, other
-              ammunition and other scanners may look different.
+              The settings were fitted to scans of test fires from 247 Beretta 92 barrels. The scans come from
+              the
+              <a href="https://forensicstats.org"
+                >Center for Statistics and Applications in Forensic Evidence</a
+              >
+              (CSAFE). Other ammunition and other scanners may look different.
+            </li>
+            <li>
+              The marks of every other gun are borrowed from the Beretta and have not been checked against
+              real bullets.
             </li>
             <li>
               The simulator passed every realism check on the barrels it was fitted to. On barrels it had

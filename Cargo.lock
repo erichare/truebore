@@ -1403,9 +1403,10 @@ dependencies = [
 
 [[package]]
 name = "truebore"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ndarray",
+ "png",
  "rand",
  "rand_distr",
  "rand_pcg",
@@ -1418,13 +1419,12 @@ dependencies = [
 
 [[package]]
 name = "truebore-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
  "clap",
- "png",
  "rmcp",
  "serde",
  "serde_json",
@@ -1434,11 +1434,13 @@ dependencies = [
 
 [[package]]
 name = "truebore-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
+ "crc32fast",
  "serde_json",
  "truebore",
  "wasm-bindgen",
+ "zip",
 ]
 
 [[package]]

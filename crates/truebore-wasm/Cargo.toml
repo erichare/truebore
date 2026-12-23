@@ -14,7 +14,11 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+crc32fast = "1.5"
 serde_json.workspace = true
 truebore.workspace = true
 # Keep in step with the wasm-bindgen command in scripts/build-site.sh.
 wasm-bindgen = "=0.2.130"
+
+[dev-dependencies]
+zip = { version = "2.6", default-features = false }

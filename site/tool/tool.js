@@ -3,31 +3,49 @@
 import { HEAD, VS, FS, XF, PV, PF, FV, BG, HF, DF, BF, CF } from "./shaders.js";
 
 const $ = (i) => document.getElementById(i),
-  NB = 6,
-  NS = 4,
   R = 64,
-  C = 640,
-  SEED = Number(new URLSearchParams(location.search).get("set")) >>> 0 || 2026,
+  QUERY = new URLSearchParams(location.search),
+  SEED = Number(QUERY.get("set")) >>> 0 || 2026,
+  /* everything made so far. A barrel has a gun and its shots, a bullet has its barrel and shot number */
   D = { dy: 10.3, rows: R, barrels: [], bullets: [] },
   calm = matchMedia("(prefers-reduced-motion:reduce)").matches,
-  NAME = (i) => `Barrel ${Math.floor(i / NS) + 1}, shot ${(i % NS) + 1}`,
+  NAME = (i) => `Barrel ${D.bullets[i].barrel + 1}, shot ${D.bullets[i].shot + 1}`,
+  COUNT = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"],
+  many = (n, thing) => `${n.toLocaleString("en-US")} ${thing}${n === 1 ? "" : "s"}`,
   TAU = 2 * Math.PI;
-/* the simulator runs in a worker and sends each barrel and bullet when it is ready. Asking early just waits */
-const slots = new Map(),
-  slot = (k) => {
-    if (!slots.has(k)) {
-      let done;
-      const ready = new Promise((ok) => (done = ok));
-      slots.set(k, { ready, done });
-    }
-    return slots.get(k);
-  },
-  bullet = (i) => slot("bullet" + i).ready,
-  marks = (i) => slot("barrel" + i).ready,
-  sim = new Worker("worker.js", { type: "module" });
+let guns = [];
+/* the simulator runs in a worker. Heights are large, so only the last few are kept here and the rest are made again when asked for, which takes about a tenth of a second */
+const sim = new Worker("worker.js", { type: "module" }),
+  KEEP = 16,
+  kept = new Map(),
+  waiting = new Map(),
+  place = (barrel, shot) => ({ gun: D.barrels[barrel].gun.id, seed: SEED, barrel, shot });
+function ask(job, index, at) {
+  const key = job + index;
+  let scan = kept.get(key) ?? waiting.get(key)?.scan;
+  if (!scan) {
+    let done;
+    scan = new Promise((ok) => (done = ok));
+    waiting.set(key, { scan, done });
+    sim.postMessage({ job, index, place: at });
+  }
+  kept.delete(key);
+  kept.set(key, scan);
+  if (kept.size > KEEP) kept.delete(kept.keys().next().value);
+  return scan;
+}
+/* a scan is { z, n, C }, the heights of n lands of R rows and C columns, one after another */
+const marks = (b) => ask("barrel", b, place(b)),
+  bullet = (i) => ask("bullet", i, place(D.bullets[i].barrel, D.bullets[i].shot));
+function arrived(job, index, heights) {
+  const n = D.barrels[job === "barrel" ? index : D.bullets[index].barrel].gun.lands,
+    { done } = waiting.get(job + index);
+  waiting.delete(job + index);
+  done({ z: heights, n, C: heights.length / n / R });
+}
 
 /* pictures of a land: light from the left, so slopes show */
-function shade(cv, z, l, x0, x1, opt = {}) {
+function shade({ z, C }, l, x0, x1) {
   const w = x1 - x0,
     im = new ImageData(w, R);
   for (let r = 0; r < R; r++)
@@ -36,7 +54,7 @@ function shade(cv, z, l, x0, x1, opt = {}) {
         p = (R - 1 - r) * w * 4 + i * 4,
         a = x > 0 && x < C - 1 ? z[(l * R + r) * C + x - 1] : NaN,
         b = x > 0 && x < C - 1 ? z[(l * R + r) * C + x + 1] : NaN,
-        g = a === a && b === b ? Math.max(18, Math.min(245, 138 + (b - a) * (opt.k || 60))) : -1;
+        g = a === a && b === b ? Math.max(18, Math.min(245, 138 + (b - a) * 60)) : -1;
       im.data[p] = g < 0 ? 12 : g;
       im.data[p + 1] = g < 0 ? 20 : g * 0.97;
       im.data[p + 2] = g < 0 ? 32 : g * 0.93;
@@ -138,14 +156,11 @@ function mesh(a, b, f, old) {
   m.n = ix.length;
   return m;
 }
-/* millimeters. Beretta 92 bore: 9 mm, 6 lands about 1.9 mm wide, 125 mm long, one turn in 250 mm */
+/* millimeters. The stage has one plain barrel for every gun, 125 mm long. Only the bore, the lands and the bullet change with the gun */
 const LEN = 125,
   HL = LEN / 2,
   RL = 4.35,
   RG = 4.8,
-  TW = TAU / 250,
-  HALF = 0.95 / 4.4,
-  SEC = TAU / 6,
   edge = 0.03,
   FLOOR = -16,
   PITCH = 34,
@@ -159,8 +174,8 @@ const PRO = [
     [-HL + 0.8, 8.5],
     [-38, 8.5],
     [-36.6, 7.3],
-    [HL - 1.3, 7.3],
-    [HL, 6.3],
+    [HL - 0.6, 7.3],
+    [HL, 6.8],
   ],
   outR = (x) => {
     let i = 0;
@@ -169,24 +184,17 @@ const PRO = [
       [c, d] = PRO[i + 1];
     return b + ((d - b) * (x - a)) / (c - a);
   };
-/* angles across one land and its groove, denser at the edges */
-const across = [];
-for (let i = 0; i <= 16; i++) across.push([-HALF + (2 * HALF * i) / 16, 0, i / 16]);
-for (let i = 0; i <= 8; i++) across.push([HALF + edge + ((SEC - 2 * HALF - 2 * edge) * i) / 8, 1, -1]);
-const ring = [];
-for (let l = 0; l < 6; l++) for (const [a, g, u] of across) ring.push([a + l * SEC, g, u, l]);
-ring.push([ring[0][0] + TAU, 0, -1, 0]);
-const tex = (u, l, v) => (u < 0 ? [-1, 0] : [u, (l * R + 0.5 + v * (R - 1)) / (6 * R)]),
-  rad = (t, lo, hi) => {
-    const a = ((((t + HALF) % SEC) + SEC) % SEC) - HALF;
-    return a <= HALF
-      ? lo
-      : a < HALF + edge
-        ? lo + ((hi - lo) * (a - HALF)) / edge
-        : a > SEC - edge - HALF
-          ? hi - ((hi - lo) * (a - (SEC - HALF - edge))) / edge
-          : hi;
-  };
+/* radius inside the bore at an angle from the middle of a land */
+const rad = ({ half, sec }, t) => {
+  const a = ((((t + half) % sec) + sec) % sec) - half;
+  return a <= half
+    ? RL
+    : a < half + edge
+      ? RL + ((RG - RL) * (a - half)) / edge
+      : a > sec - edge - half
+        ? RG - ((RG - RL) * (a - (sec - half - edge))) / edge
+        : RG;
+};
 const S = {};
 let field = null;
 if (gl) {
@@ -216,24 +224,7 @@ if (gl) {
     for (const t of [0.001, 0.999]) outer.push([a + (c - a) * t, b + (d - b) * t]);
   }
   tube("outer", outer);
-  S.bore = mesh(220, ring.length - 1, (i, j) => {
-    const x = (i / 220 - 0.5) * LEN,
-      [a0, g, u, l] = ring[j],
-      a = a0 + TW * x,
-      r = g ? RG : RL,
-      c = Math.cos(a),
-      s = Math.sin(a);
-    return [x, c * r, s * r, 0, -c, -s, 0, -s, c, ...(g ? [-1, 1] : tex(u, l, i / 220)), a];
-  });
   for (const e of [-1, 1]) {
-    S["rim" + e] = mesh(ring.length - 1, 1, (i, j) => {
-      const [a0, g] = ring[i],
-        a = a0 + TW * e * HL,
-        r = j ? outR(e * HL) : g ? RG : RL,
-        c = Math.cos(a),
-        s = Math.sin(a);
-      return [e * HL, c * r, s * r, e, 0, 0, 0, -s, c, -1, 0, a];
-    });
     S["cap" + e] = mesh(48, 1, (i, j) => {
       const a = (TAU * i) / 48,
         r = j ? outR(e * HL) : e < 0 ? 5.15 : RL,
@@ -242,48 +233,10 @@ if (gl) {
       return [e * HL, c * r, s * r, e, 0, 0, 0, -s, c, -1, 0, a];
     });
   }
-  const B = 15.2,
-    CY = 8.8,
-    bodyR = (x) =>
-      x < 0.6
-        ? 4.05 + 0.55 * Math.sqrt(x / 0.6)
-        : x < CY
-          ? 4.6
-          : 4.6 * Math.sqrt(Math.max(0, 1 - ((x - CY) / (B - CY)) ** 2)) ** 0.92,
-    xs = [];
-  for (let i = 0; i <= 70; i++) xs.push((CY * i) / 70);
-  for (let i = 1; i <= 48; i++) xs.push(CY + (B - CY) * Math.sin(((i / 48) * Math.PI) / 2));
-  S.bullet = mesh(xs.length - 1, ring.length - 1, (i, j) => {
-    const x = xs[i],
-      [a0, g, u, l] = ring[j],
-      a = a0 + TW * x,
-      b = bodyR(x),
-      e = x < 7.4 ? 1 : x < 8.6 ? (8.6 - x) / 1.2 : 0,
-      d = g ? 0 : 0.28 * e,
-      r = b - d,
-      q = (bodyR(Math.min(B - 0.001, x + 0.02)) - bodyR(Math.max(0, x - 0.02))) / 0.04,
-      k = Math.max(-9, Math.min(9, q)),
-      m = Math.hypot(1, k),
-      c = Math.cos(a),
-      s = Math.sin(a);
-    return [
-      x - B / 2,
-      c * r,
-      s * r,
-      -k / m,
-      c / m,
-      s / m,
-      0,
-      -s,
-      c,
-      ...(x > 0.5 && x < 7.4 ? tex(u, l, (x - 0.5) / 6.9) : [-1, 0]),
-      d,
-    ];
-  });
   S.base = mesh(48, 1, (i, j) => {
     const a = (TAU * i) / 48,
       r = j * 4.05;
-    return [-B / 2, Math.cos(a) * r, Math.sin(a) * r, -1, 0, 0, 0, 0, 1, -1, 0, 0];
+    return [-7.6, Math.cos(a) * r, Math.sin(a) * r, -1, 0, 0, 0, 0, 1, -1, 0, 0];
   });
   tube("brass", [
     [-9, 0.01],
@@ -300,27 +253,6 @@ if (gl) {
     [8.6, 4.82],
     [8.6, 4.62],
   ]);
-  /* rifling tool: rings of six teeth, each ring a little taller than the last */
-  S.tool = mesh(168, ring.length - 1, (i, j) => {
-    const x = (i / 168) * 30 - 22,
-      [a0, g] = ring[j],
-      a = a0 + TW * x,
-      k = Math.floor((x + 18) / 4),
-      s = ((((x + 18) % 4) + 4) % 4) / 4,
-      on = k >= 0 && k < 6 && s < 0.42,
-      top = g ? RL + ((RG + 0.03 - RL) * (6 - k)) / 6 : RL - 0.12,
-      r =
-        x > 6
-          ? Math.max(2.4, 3.5 - (x - 6) * 0.55)
-          : x < -20
-            ? 3.5 - (-20 - x) * 0.8
-            : on
-              ? 3.4 + (top - 3.4) * Math.min(1, (0.42 - s) * 9) * (s > 0.02 ? 1 : 0.4)
-              : 3.4,
-      c = Math.cos(a),
-      n = Math.sin(a);
-    return [x, c * r, n * r, 0, c, n, 0, -n, c, -1, 0, a];
-  });
   S.cyl = mesh(1, 40, (i, j) => {
     const a = (TAU * j) / 40,
       c = Math.cos(a),
@@ -387,17 +319,118 @@ if (gl) {
   });
   S.sheet = mesh(1, 1, (i, j) => [(i - 0.5) * 16.5, 1 + j, 0, 0, 0, 1, 1, 0, 0, 1 - j, 0, 0]);
 }
+/* what depends on the gun. Radii are drawn for a 9 mm gun and scaled by k, so one set of shaders fits every caliber */
+const shapes = new Map();
+function shapeOf(gun) {
+  if (!gl) return null;
+  if (shapes.has(gun.id)) return shapes.get(gun.id);
+  const n = gun.lands,
+    k = gun.groove_mm / 9.02,
+    sec = TAU / n,
+    half = gun.land_um / 1000 / gun.bore_mm,
+    tw = ((gun.twist === "left" ? -1 : 1) * TAU) / gun.turn_mm,
+    g = { n, k, sec, half, tw },
+    tex = (u, l, v) => (u < 0 ? [-1, 0] : [u, (l * R + 0.5 + v * (R - 1)) / (n * R)]);
+  /* angles across one land and its groove, denser at the edges */
+  const across = [],
+    ring = [];
+  for (let i = 0; i <= 16; i++) across.push([-half + (2 * half * i) / 16, 0, i / 16]);
+  for (let i = 0; i <= 8; i++) across.push([half + edge + ((sec - 2 * half - 2 * edge) * i) / 8, 1, -1]);
+  for (let l = 0; l < n; l++) for (const [a, d, u] of across) ring.push([a + l * sec, d, u, l]);
+  ring.push([ring[0][0] + TAU, 0, -1, 0]);
+  g.bore = mesh(220, ring.length - 1, (i, j) => {
+    const x = (i / 220 - 0.5) * LEN,
+      [a0, d, u, l] = ring[j],
+      a = a0 + tw * x,
+      r = d ? RG : RL,
+      c = Math.cos(a),
+      s = Math.sin(a);
+    return [x, c * r, s * r, 0, -c, -s, 0, -s, c, ...(d ? [-1, 1] : tex(u, l, i / 220)), a];
+  });
+  for (const e of [-1, 1])
+    g["rim" + e] = mesh(ring.length - 1, 1, (i, j) => {
+      const [a0, d] = ring[i],
+        a = a0 + tw * e * HL,
+        r = j ? outR(e * HL) / k : d ? RG : RL,
+        c = Math.cos(a),
+        s = Math.sin(a);
+      return [e * HL, c * r, s * r, e, 0, 0, 0, -s, c, -1, 0, a];
+    });
+  const B = 15.2,
+    CY = 8.8,
+    bodyR = (x) =>
+      x < 0.6
+        ? 4.05 + 0.55 * Math.sqrt(x / 0.6)
+        : x < CY
+          ? 4.6
+          : 4.6 * Math.sqrt(Math.max(0, 1 - ((x - CY) / (B - CY)) ** 2)) ** 0.92,
+    xs = [];
+  for (let i = 0; i <= 70; i++) xs.push((CY * i) / 70);
+  for (let i = 1; i <= 48; i++) xs.push(CY + (B - CY) * Math.sin(((i / 48) * Math.PI) / 2));
+  g.bullet = mesh(xs.length - 1, ring.length - 1, (i, j) => {
+    const x = xs[i],
+      [a0, groove, u, l] = ring[j],
+      a = a0 + tw * x,
+      b = bodyR(x),
+      e = x < 7.4 ? 1 : x < 8.6 ? (8.6 - x) / 1.2 : 0,
+      d = groove ? 0 : 0.28 * e,
+      r = b - d,
+      slope = (bodyR(Math.min(B - 0.001, x + 0.02)) - bodyR(Math.max(0, x - 0.02))) / 0.04,
+      lean = Math.max(-9, Math.min(9, slope)),
+      m = Math.hypot(1, lean),
+      c = Math.cos(a),
+      s = Math.sin(a);
+    return [
+      x - B / 2,
+      c * r,
+      s * r,
+      -lean / m,
+      c / m,
+      s / m,
+      0,
+      -s,
+      c,
+      ...(x > 0.5 && x < 7.4 ? tex(u, l, (x - 0.5) / 6.9) : [-1, 0]),
+      d * k,
+    ];
+  });
+  /* rifling tool: rings of teeth, each ring a little taller than the last */
+  g.tool = mesh(168, ring.length - 1, (i, j) => {
+    const x = (i / 168) * 30 - 22,
+      [a0, groove] = ring[j],
+      a = a0 + tw * x,
+      step = Math.floor((x + 18) / 4),
+      s = ((((x + 18) % 4) + 4) % 4) / 4,
+      on = step >= 0 && step < 6 && s < 0.42,
+      top = groove ? RL + ((RG + 0.03 - RL) * (6 - step)) / 6 : RL - 0.12,
+      r =
+        x > 6
+          ? Math.max(2.4, 3.5 - (x - 6) * 0.55)
+          : x < -20
+            ? 3.5 - (-20 - x) * 0.8
+            : on
+              ? 3.4 + (top - 3.4) * Math.min(1, (0.42 - s) * 9) * (s > 0.02 ? 1 : 0.4)
+              : 3.4,
+      c = Math.cos(a),
+      z = Math.sin(a);
+    return [x, c * r, z * r, 0, c, z, 0, -z, c, -1, 0, a];
+  });
+  shapes.set(gun.id, g);
+  return g;
+}
 let cutv = 130,
-  turned = 0;
+  turned = 0,
+  faced = null;
 const cut = () => (cutv * Math.PI) / 180,
   setCut = (v) => {
-    if (v === cutv && st.turn === turned && S["f1"]) return;
+    if (v === cutv && st.turn === turned && st.g === faced) return;
     cutv = v;
     turned = st.turn;
     $("cut").value = v;
-    if (gl) faces();
+    faced = st.g;
+    if (st.g) faces(st.g);
   };
-function faces() {
+function faces(g) {
   const c = cut();
   for (const e of [-1, 1]) {
     const a = 1.05 - turned + (e * c) / 2,
@@ -408,18 +441,18 @@ function faces() {
       1,
       (i, j) => {
         const x = (i / 260 - 0.5) * LEN,
-          r = j ? outR(x) : rad(a - TW * x, RL, RG);
+          r = j ? outR(x) / g.k : rad(g, a - g.tw * x);
         return [x, cs * r, sn * r, 0, e * sn, -e * cs, 1, 0, 0, -1, 0, a];
       },
       S["f" + e],
     );
   }
 }
-/* slopes (red), measured or not (green) and heights (blue) of six lands in one texture. ends(l) gives the columns to use, stretched to fill the land */
-function skin(z, ends, gain) {
+/* slopes (red), measured or not (green) and heights (blue) of all lands in one texture. ends(l) gives the columns to use, stretched to fill the land */
+function skin({ z, n: lands, C }, ends, gain) {
   const W = 512,
-    d = new Uint8Array(W * 6 * R * 4);
-  for (let l = 0; l < 6; l++) {
+    d = new Uint8Array(W * lands * R * 4);
+  for (let l = 0; l < lands; l++) {
     const [a, b] = ends(l),
       k = (b - a) / W;
     for (let r = 0; r < R; r++)
@@ -449,7 +482,7 @@ function skin(z, ends, gain) {
   }
   const t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, 6 * R, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, W, lands * R, 0, gl.RGBA, gl.UNSIGNED_BYTE, d);
   gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -462,15 +495,16 @@ const TALL = 8,
   PATCH = (D.rows * D.dy) / 1000,
   spot = (copper) => (copper ? 0.5 : 8);
 let hole = [0, 0];
-function ground(z, l, a, b, bend) {
+function ground({ z, n: lands, C }, l, a, b, bend) {
   const n = b - a,
     H = new Float32Array(n * R),
     lost = new Uint8Array(n * R),
     x0 = spot(bend),
-    base = bend ? 4.32 : RL,
-    du = (2 * HALF * base) / n,
+    { k: wide, half, sec, tw } = st.g,
+    base = (bend ? 4.32 : RL) * wide,
+    du = (2 * half * base) / n,
     dy = D.dy / 1000,
-    row = (x) => (l * R + 0.5 + (bend ? (x - 0.5) / 6.9 : x / LEN + 0.5) * (R - 1)) / (6 * R);
+    row = (x) => (l * R + 0.5 + (bend ? (x - 0.5) / 6.9 : x / LEN + 0.5) * (R - 1)) / (lands * R);
   hole = [row(x0), row(x0 + PATCH)];
   for (let r = 0; r < R; r++) {
     let v = 0,
@@ -501,8 +535,8 @@ function ground(z, l, a, b, bend) {
         y = Math.max(0, Math.min(R - 1, r - 1)),
         k = Math.max(0, Math.min(n - 1, i - 1)),
         x = x0 + (y + 0.5) * dy,
-        t = ((k + 0.5) / n - 0.5) * 2 * HALF,
-        g = l * SEC + t + TW * x,
+        t = ((k + 0.5) / n - 0.5) * 2 * half,
+        g = l * sec + t + tw * x,
         c = Math.cos(g),
         s = Math.sin(g),
         bow = bend ? ((t * base) ** 2 / 2) * (1 / base - 1 / bend) : 0,
@@ -556,7 +590,8 @@ const st = {
   land: 0,
   view: "barrel",
   busy: false,
-  fired: Array(NB).fill(0),
+  g: null,
+  was: null,
   ox: null,
   adv: 0,
   tool: 999,
@@ -881,10 +916,11 @@ function draw(now) {
       put("box", move(x, -10.2, z + 3.4, 0, 4.2, 0.35, 0.35), { emis: [1.2, 0.85, 0.35] });
     }
   };
-  const gun = (x, t, c, tool, heat) => {
-    const M = move(x, 0, 0, st.turn);
-    put("outer", M, { cut: c, col: BLUED, rough: 0.3, kind: 4 });
-    put("bore", M, {
+  const gun = (g, x, t, c, tool, heat) => {
+    const N = move(x, 0, 0, st.turn),
+      M = move(x, 0, 0, st.turn, 1, g.k);
+    put("outer", N, { cut: c, col: BLUED, rough: 0.3, kind: 4 });
+    put(g.bore, M, {
       cut: c,
       relief: st.head ? 4.5 : 2.4,
       rough: 0.24,
@@ -895,9 +931,9 @@ function draw(now) {
       col: land && !st.copper ? DIM : STEEL,
       hole: land && !st.copper ? hole : [0, 0],
     });
-    if (land && !st.copper && field) put(field, M, { kind: 8, col: DIM, rough: 0.34 });
+    if (land && !st.copper && field) put(field, N, { kind: 8, col: DIM, rough: 0.34 });
     for (const e of [-1, 1]) {
-      put("rim" + e, M, { cut: c, kind: 1, tool, rough: 0.24 });
+      put(g["rim" + e], M, { cut: c, kind: 1, tool, rough: 0.24 });
       if (c > 0) put("f" + e, M, { col: [0.2, 0.215, 0.225], rough: 0.5, kind: 1, tool, heat: heat * 0.4 });
     }
   };
@@ -923,19 +959,20 @@ function draw(now) {
         for (const x of [-106.8, 106.8])
           put("box", move(x, 26, z + 3, 0, 0.8, 62, 1.6), { emis: [0.5, 1, 1.9] });
       }
-      if (bt && !st.adv && st.ox == null) gun(0, bt, cut(), st.tool, st.heat);
-      if (ot && st.ox != null) gun(st.ox, ot, 0, 999, 0);
+      if (bt && !st.adv && st.ox == null) gun(st.g, 0, bt, cut(), st.tool, st.heat);
+      if (ot && st.ox != null) gun(st.was, st.ox, ot, 0, 999, 0);
     }
     if (st.rod != null) {
-      const r = TW * st.rod;
-      put("tool", move(st.rod, 0, 0, 0), { col: TIN, rough: 0.26, facet: 1 });
-      put("cyl", move(st.rod + 7.5, 0, 0, r, 190, 2.45), { rough: 0.22 });
+      const { k, tw, tool } = st.g,
+        r = tw * st.rod;
+      put(tool, move(st.rod, 0, 0, 0, 1, k), { col: TIN, rough: 0.26, facet: 1 });
+      put("cyl", move(st.rod + 7.5, 0, 0, r, 190, 2.45 * k), { rough: 0.22 });
       put("box", move(st.rod + 200, 0, 0, r, 14, 11, 11), { col: DARK, rough: 0.35 });
     }
-    if (st.brass != null) put("brass", move(st.brass, 0, 0), { col: BRASS, rough: 0.2 });
+    if (st.brass != null) put("brass", move(st.brass, 0, 0, 0, 1, st.g.k), { col: BRASS, rough: 0.2 });
     if (st3 && st.by != null) {
-      const M = move(st.by, 0, 0, st.spin);
-      put("bullet", M, {
+      const M = move(st.by, 0, 0, st.spin, 1, st.g.k);
+      put(st.g.bullet, M, {
         col: COPPER,
         relief: 2.5 * (1 + Math.max(0, Math.min(1, (24 - dist) / 20))),
         rough: 0.22,
@@ -944,7 +981,8 @@ function draw(now) {
         heat: st.hot,
         hole: land && st.copper ? hole : [0, 0],
       });
-      if (land && st.copper && field) put(field, M, { kind: 8, col: COPPER, rough: 0.42 });
+      if (land && st.copper && field)
+        put(field, move(st.by, 0, 0, st.spin), { kind: 8, col: COPPER, rough: 0.42 });
       put("base", M, { col: [0.5, 0.49, 0.48], rough: 0.45 });
     }
     if (st.scan > 0) {
@@ -1009,7 +1047,7 @@ function draw(now) {
   if (st.gas > 0 && st.by != null) {
     const a = -54,
       b = Math.min(st.by - NOSE, HL + 14);
-    if (b > a) lit("gas", move(a, 0, 0, 0, b - a, 4.1), { kind: 5, amt: st.gas });
+    if (b > a) lit("gas", move(a, 0, 0, 0, b - a, 4.1 * st.g.k), { kind: 5, amt: st.gas });
   }
   if (st.cone > 0) lit("cone", move(st.by + NOSE + 1, 0, 0), { kind: 6, amt: st.cone, col: [0.6, 0.95, 1] });
   if (st.wave != null)
@@ -1157,20 +1195,37 @@ const ends = (i) => (l) => {
   const e = D.bullets[i].edge[l];
   return [e[0] - 8, e[1] + 8];
 };
-async function gun(i) {
-  const z = await marks(i),
-    w = D.barrels[i].width;
-  return gl ? skin(z, (l) => [C / 2 - w[l] / 2, C / 2 + w[l] / 2], 3) : null;
+async function bore(b) {
+  const s = await marks(b),
+    w = D.barrels[b].width;
+  return gl ? skin(s, (l) => [s.C / 2 - w[l] / 2, s.C / 2 + w[l] / 2], 3) : null;
 }
 const say = (a, b) =>
   $("cap").replaceChildren(a, Object.assign(document.createElement("small"), { textContent: b }));
+/* the set grows here and nowhere else */
+const chosen = () => guns.find((g) => g.id === $("gun").value);
+function addBarrel(gun) {
+  const n = D.barrels.push({ gun, shots: [], width: [] }) - 1;
+  addRow(n);
+  return n;
+}
+function addShot(barrel) {
+  const { shots } = D.barrels[barrel],
+    i = D.bullets.push({ barrel, shot: shots.length }) - 1;
+  shots.push(i);
+  for (const s of ["sa", "sb"]) $(s).add(new Option(NAME(i), i));
+  return i;
+}
+const about = ({ cartridge, lands, twist, fitted }) =>
+  `${cartridge}, ${COUNT[lands]} lands, ${twist} twist.` +
+  (fitted ? "" : " Published size, with marks borrowed from the Beretta.");
 function ui() {
-  const f = st.fired[st.b],
+  const b = D.barrels[st.b],
+    f = b.shots.length,
     m = st.view === "barrel",
     v = st.view;
   $("make").disabled = st.busy;
-  $("make").textContent = st.b + 1 < NB ? "Make a barrel" : "Back to barrel 1";
-  $("fire").textContent = st.busy ? "Skip" : f >= NS ? "Fire shot 1 again" : `Test fire shot ${f + 1}`;
+  $("fire").textContent = st.busy ? "Skip" : `Test fire shot ${f + 1}`;
   $("vb").setAttribute("aria-pressed", m);
   $("vs").setAttribute("aria-pressed", v === "bullet");
   $("vs").disabled = st.shot < 0 || st.busy;
@@ -1179,12 +1234,13 @@ function ui() {
   $("cut").disabled = $("zoom").disabled = st.busy;
   $("cutl").style.visibility = m ? "" : "hidden";
   $("save").hidden = !(v === "land" && st.copper);
+  $("cutl").style.display = $("save").hidden ? "" : "none";
   for (const b of $("lands").children) b.disabled = st.busy;
   if (!st.busy)
     m
       ? say(
-          `Barrel ${st.b + 1} of ${NB}`,
-          f ? `${Math.min(f, NS)} of ${NS} test fires made` : "Fresh off the line, not fired yet",
+          `Barrel ${st.b + 1}, ${b.gun.name}`,
+          `${about(b.gun)} ${f ? `${many(f, "test fire")} made.` : "Not fired yet."}`,
         )
       : v === "bullet"
         ? say(NAME(st.shot), "Drag to turn it. The bands with fine lines are the lands.")
@@ -1199,25 +1255,31 @@ function ui() {
 }
 async function strip(open = 1) {
   const m = st.view === "barrel" || (st.view === "land" && !st.copper),
-    z = await (m ? marks(st.b) : bullet(st.shot)),
+    s = await (m ? marks(st.b) : bullet(st.shot)),
+    n = COUNT[s.n],
     box = $("lands");
   $("stripcap").textContent =
     (m
-      ? "The marks the tool left on this barrel's six lands."
-      : "The same marks on the bullet's six lands, as scanned. The base is at the bottom.") +
+      ? `The marks the tool left on this barrel's ${n} lands.`
+      : `The same marks on the bullet's ${n} lands, as scanned. The base is at the bottom.`) +
     (gl ? " Pick a land to zoom in on it." : "");
   box.replaceChildren();
-  for (let l = 0; l < 6; l++) {
+  box.style.setProperty("--across", s.n);
+  box.style.setProperty("--narrow", s.n > 6 ? Math.ceil(s.n / 2) : s.n);
+  for (let l = 0; l < s.n; l++) {
     const f = document.createElement("button"),
       c = document.createElement("canvas");
-    f.append(c, `Land ${l + 1}` + (m ? "" : `, from barrel land ${((l + D.bullets[st.shot].roll) % 6) + 1}`));
+    f.append(
+      c,
+      `Land ${l + 1}` + (m ? "" : `, from barrel land ${((l + D.bullets[st.shot].roll) % s.n) + 1}`),
+    );
     f.disabled = st.busy || !gl;
     f.onclick = () => over(l, !m);
     box.append(f);
     const w = D.barrels[st.b].width[l],
       im = m
-        ? shade(c, z, l, Math.round(C / 2 - w / 2), Math.round(C / 2 + w / 2))
-        : shade(c, z, l, ...ends(st.shot)(l)),
+        ? shade(s, l, Math.round(s.C / 2 - w / 2), Math.round(s.C / 2 + w / 2))
+        : shade(s, l, ...ends(st.shot)(l)),
       [g, W, H] = fit(c);
     g.imageSmoothingQuality = "high";
     g.drawImage(im, 0, 0, W, H);
@@ -1289,13 +1351,15 @@ async function hero() {
 }
 
 async function make() {
-  const n = (st.b + 1) % NB,
-    t = await gun(n);
+  const n = addBarrel(chosen()),
+    gun = D.barrels[n].gun,
+    t = await bore(n);
   if (st.view !== "barrel") await home(700);
   const c = cutv;
   await fly(500, HOME, (e) => setCut(lerp(c, 0, e)));
   say("Next on the line", "A steel blank, bored but not rifled");
   ot = bt;
+  st.was = st.g;
   bt = null;
   st.by = null;
   st.ox = 0;
@@ -1306,17 +1370,22 @@ async function make() {
   await run(1000, (p) => (st.adv = PITCH * ease(p) || 1e-3));
   st.adv = 0;
   bt = t;
+  st.g = shapeOf(gun);
+  setCut(cutv);
   st.b = n;
   st.shot = -1;
   st.tool = -90;
   await strip(0);
-  say(`Barrel ${n + 1} of ${NB}`, "Opened up so you can watch the cut");
+  say(`Barrel ${n + 1}, ${gun.name}`, "Opened up so you can watch the cut");
   await fly(1100, { ax: -40, ay: -1, dist: 84, yaw: 0.62, pitch: 0.36, ap: 0.03 }, (e, p) => {
     setCut(140 * e);
     st.rod = lerp(-330, -74, 1 - (1 - p) ** 2);
   });
-  say(`Barrel ${n + 1} of ${NB}`, "Cutting six grooves. The lands between them keep the tool marks.");
-  let was = -74;
+  say(
+    `Barrel ${n + 1}, ${gun.name}`,
+    `Cutting ${COUNT[gun.lands]} grooves. The lands between them keep the tool marks.`,
+  );
+  const { lands } = gun;
   await run(3600, (p) => {
     const x = lerp(-74, 82, p * 0.9 + 0.1 * ease(p));
     st.rod = x;
@@ -1326,7 +1395,7 @@ async function make() {
     cam.yaw = lerp(0.62, 0.16, ease(p));
     cam.dist = lerp(84, 92, p);
     const at = Math.max(0, Math.min(1, (x + HL) / LEN));
-    for (let l = 0; l < 6; l++) wipe(l, at, 1);
+    for (let l = 0; l < lands; l++) wipe(l, at, 1);
     if (!skip && !calm && x > -HL && x < HL)
       for (let i = 0; i < 9; i++) {
         const a = 1.05 + rnd(-1, 1),
@@ -1341,10 +1410,9 @@ async function make() {
           rnd(0.03, 0.09),
         );
       }
-    was = x;
   });
   st.tool = 999;
-  for (let l = 0; l < 6; l++) wipe(l, 1);
+  for (let l = 0; l < lands; l++) wipe(l, 1);
   await fly(1300, HOME, (e, p) => {
     st.rod = 82 + 430 * p * p;
     st.heat = 0;
@@ -1353,20 +1421,22 @@ async function make() {
 }
 
 async function shoot() {
-  if (st.fired[st.b] >= NS) st.fired[st.b] = 0;
-  const s = st.b * NS + st.fired[st.b],
-    k = st.fired.some((v) => v > 0) ? 0.72 : 1,
-    z = await bullet(s),
-    roll = D.bullets[s].roll * SEC,
-    prev = st.fired[st.b] ? s - 1 : null,
-    turn = () => (st.spin = TW * st.by + roll);
+  const { gun, shots } = D.barrels[st.b],
+    { lands } = gun,
+    k = D.bullets.length ? 0.72 : 1,
+    prev = shots.at(-1),
+    s = addShot(st.b),
+    scan = await bullet(s),
+    { sec, half, tw } = st.g ?? {},
+    roll = D.bullets[s].roll * sec,
+    turn = () => (st.spin = tw * st.by + roll);
   if (st.view !== "barrel") {
     st.by = null;
     await home(900);
   }
   if (gl) {
     if (st3) gl.deleteTexture(st3);
-    st3 = skin(z, ends(s), 1.6);
+    st3 = skin(scan, ends(s), 1.6);
   }
   st.shot = s;
   say(NAME(s), "Loading. The bullet is still smooth.");
@@ -1424,7 +1494,6 @@ async function shoot() {
   });
   /* out of the muzzle */
   say(NAME(s), "Out of the muzzle, spinning");
-  st.fired[st.b]++;
   if (!skip && !calm) {
     for (let i = 0; i < 34; i++) {
       const a = rnd(TAU),
@@ -1495,21 +1564,24 @@ async function shoot() {
   say(NAME(s), "Scanning each land as the bullet turns");
   const s0 = st.spin,
     go = TAU + 0.5,
-    wait = [0, 1, 2, 3, 4, 5].map((l) => (((LASER - s0 - l * SEC - TW * 3.95 - HALF) % TAU) + TAU) % TAU);
+    wait = Array.from(
+      { length: lands },
+      (_, l) => (((LASER - s0 - l * sec - tw * 3.95 - half) % TAU) + TAU) % TAU,
+    );
   await run(4200 * k, (p) => {
     const a = go * p;
     st.spin = s0 + a;
     st.scan = Math.min(1, p * 10) * Math.min(1, (1 - p) * 12);
-    wait.forEach((w, l) => wipe(l, Math.max(0, Math.min(1, (a - w) / (2 * HALF)))));
+    wait.forEach((w, l) => wipe(l, Math.max(0, Math.min(1, (a - w) / (2 * half)))));
     cam.yaw = NEAR.yaw + 0.3 * Math.sin(p * Math.PI);
     cam.dist = NEAR.dist - 6 * Math.sin(p * Math.PI);
     cam.pitch = NEAR.pitch + 0.1 * Math.sin(p * Math.PI);
   });
-  for (let l = 0; l < 6; l++) wipe(l, 1);
+  for (let l = 0; l < lands; l++) wipe(l, 1);
   st.scan = 0;
   await run(1100 * k, (p) => (st.er = 1.5 * Math.sin(p * Math.PI)));
   st.idle = true;
-  if (prev != null) {
+  if (prev !== undefined) {
     pick(prev, s);
     if (wide.matches) panel("cmp");
   }
@@ -1523,7 +1595,10 @@ async function through() {
   await fly(1100, { ax: 98, ay: 0, dist: 20, yaw: Math.PI / 2, pitch: 0, fit: 0, ap: 0.006, fov: 0.7 }, (e) =>
     setCut(lerp(c, 0, e)),
   );
-  say(`Barrel ${st.b + 1} of ${NB}`, "Down the bore. The six raised bands are the lands.");
+  say(
+    `Barrel ${st.b + 1}, ${D.barrels[st.b].gun.name}`,
+    `Down the bore. The ${COUNT[st.g?.n ?? 6]} raised bands are the lands.`,
+  );
   await run(6200, (p) => {
     const e = ease(p);
     cam.ax = lerp(98, -66, e);
@@ -1539,21 +1614,41 @@ async function through() {
     setCut(130);
   });
 }
+/* puts any barrel or bullet of the set on the stage */
+async function show(b, i = -1) {
+  const t = await bore(b),
+    scan = i < 0 ? null : await bullet(i),
+    { gun } = D.barrels[b];
+  await dip(async () => {
+    if (gl) {
+      gl.deleteTexture(bt);
+      if (st3) gl.deleteTexture(st3);
+    }
+    bt = t;
+    st3 = gl && scan ? skin(scan, ends(i), 1.6) : null;
+    st.g = shapeOf(gun);
+    Object.assign(st, { b, shot: i, view: i < 0 ? "barrel" : "bullet", turn: 0, tool: 999, idle: true });
+    st.by = i < 0 ? null : HERO;
+    Object.assign(cam, i < 0 ? HOME : NEAR);
+    setCut(130);
+    await strip();
+  });
+}
 async function over(l, copper) {
   await act(async () => {
-    const z = await (copper ? bullet(st.shot) : marks(st.b)),
+    const s = await (copper ? bullet(st.shot) : marks(st.b)),
       w = D.barrels[st.b].width[l],
-      [a, b] = copper ? ends(st.shot)(l) : [Math.round(C / 2 - w / 2), Math.round(C / 2 + w / 2)],
+      [a, b] = copper ? ends(st.shot)(l) : [Math.round(s.C / 2 - w / 2), Math.round(s.C / 2 + w / 2)],
       k = copper ? "spin" : "turn",
       x = spot(copper) + PATCH / 2,
       at = copper ? FACE : OPEN + Math.PI,
-      r = copper ? 4.32 : RL,
+      r = (copper ? 4.32 : RL) * st.g.k,
       c = cutv;
     st.idle = false;
     if (st.view === "land") await fly(600, { dist: 9 });
     const v = st[k],
-      to = v + wrap(at - l * SEC - TW * x - v);
-    ground(z, l, Math.max(0, a), Math.min(C, b), copper ? D.bullets[st.shot].curve[l] : 0);
+      to = v + wrap(at - l * st.g.sec - st.g.tw * x - v);
+    ground(s, l, Math.max(0, a), Math.min(s.C, b), copper ? D.bullets[st.shot].curve[l] : 0);
     Object.assign(st, { view: "land", land: l, copper });
     say(
       `${copper ? NAME(st.shot) : `Barrel ${st.b + 1}`}, land ${l + 1}`,
@@ -1608,10 +1703,12 @@ const panel = (p) => {
   document.body.classList.toggle("open", on);
   $("side").inert = !on;
   if (on) for (const d of $("side").children) d.hidden = d.id !== p;
-  for (const b of $("tabs").children) b.setAttribute("aria-expanded", b.dataset.p === p);
+  for (const b of $("tabs").querySelectorAll("button")) b.setAttribute("aria-expanded", b.dataset.p === p);
   dirty = true;
+  if (p === "cmp" && !cp.P && D.bullets.length > 1) pick(0, 1);
+  refresh();
 };
-for (const b of $("tabs").children)
+for (const b of $("tabs").querySelectorAll("button"))
   b.onclick = () => panel(b.getAttribute("aria-expanded") === "true" ? null : b.dataset.p);
 addEventListener("keydown", (e) => {
   if (e.key === "Escape") panel(null);
@@ -1654,11 +1751,13 @@ $("zoom").oninput = () => (dirty = true);
 }
 
 /* comparison */
-const cp = { a: 0, b: 1, land: 0, split: 0.5, fit: null },
-  score = new Map(),
-  find = (a, b) => score.get(Math.min(a, b) * 99 + Math.max(a, b));
+const cp = { a: 0, b: 1, land: 0, split: 0.5 },
+  /* each bullet's similarity to every bullet before it. NaN when the rifling differs */
+  scores = [],
+  find = (a, b) => scores[Math.max(a, b)]?.[Math.min(a, b)],
+  sameBarrel = (a, b) => D.bullets[a].barrel === D.bullets[b].barrel;
 /* a land's height profile: seven rows from the middle of the scan, less anything wider than about a tenth of a millimeter */
-function profile(z, i, l) {
+function profile({ z, C }, i, l) {
   const k = R >> 1,
     [a, b] = D.bullets[i].edge[l],
     n = b - a,
@@ -1727,36 +1826,40 @@ async function pick(a, b) {
   Object.assign(cp, { a, b, land: 0 });
   const [za, zb] = await Promise.all([bullet(a), bullet(b)]);
   if (cp.a !== a || cp.b !== b) return;
-  const L = [0, 1, 2, 3, 4, 5],
-    P = L.map((l) => profile(za, a, l)),
-    Q = L.map((l) => profile(zb, b, l)),
-    T = L.map((l) => L.map((m) => best(P[l], Q[m]))),
-    med = (v) => {
-      v = [...v].sort((x, y) => x - y);
-      return (v[2] + v[3]) / 2;
-    };
+  const r = find(a, b),
+    each = (n, f) => Array.from({ length: n }, (_, l) => f(l)),
+    P = each(za.n, (l) => profile(za, a, l)),
+    Q = each(zb.n, (l) => profile(zb, b, l)),
+    n = za.n;
   let k = 0,
-    m = -1;
-  if (Math.floor(a / NS) === Math.floor(b / NS)) k = (D.bullets[a].roll - D.bullets[b].roll + 6) % 6;
-  else
-    for (const r of L) {
-      const v = med(L.map((l) => T[l][(l + r) % 6][0]));
-      if (v > m) {
-        m = v;
-        k = r;
-      }
-    }
-  Object.assign(cp, { za, zb, P, Q, k, shift: L.map((l) => T[l][(l + k) % 6]) });
-  cp.land = L.reduce((x, l) => (cp.shift[l][0] > cp.shift[x][0] ? l : x), 0);
+    shift = each(n, () => [0, 0]);
+  if (!Number.isNaN(r)) {
+    const T = P.map((p) => Q.map((q) => best(p, q))),
+      at = (k) => T.map((row, l) => row[(l + k) % n]),
+      middle = (k) => {
+        const v = at(k)
+          .map((t) => t[0])
+          .sort((x, y) => x - y);
+        return v[(n - 1) >> 1] + v[n >> 1];
+      };
+    k = sameBarrel(a, b)
+      ? (D.bullets[a].roll - D.bullets[b].roll + n) % n
+      : each(n, (k) => k).reduce((x, k) => (middle(k) > middle(x) ? k : x));
+    shift = at(k);
+  }
+  Object.assign(cp, { za, zb, P, Q, k, shift });
+  cp.land = shift.reduce((x, s, l) => (s[0] > shift[x][0] ? l : x), 0);
   $("sa").value = a;
   $("sb").value = b;
-  const r = find(a, b),
-    same = Math.floor(a / NS) === Math.floor(b / NS);
-  $("score").textContent = r.toFixed(2);
-  $("bar").style.width = Math.max(0, r) * 100 + "%";
-  $("truth").textContent = same ? "Truth: fired from the same barrel" : "Truth: fired from different barrels";
+  $("score").textContent = Number.isNaN(r) ? "None" : r.toFixed(2);
+  $("bar").style.width = Math.max(0, r || 0) * 100 + "%";
+  $("truth").textContent = Number.isNaN(r)
+    ? "The rifling is different, so one barrel cannot have fired both."
+    : sameBarrel(a, b)
+      ? "Truth: fired from the same barrel"
+      : "Truth: fired from different barrels";
   scope();
-  matrix();
+  refresh();
 }
 const css = (n) => {
   const e = document.createElement("i");
@@ -1769,14 +1872,14 @@ const css = (n) => {
 function scope() {
   if (!cp.P) return;
   const l = cp.land,
-    m = (l + cp.k) % 6,
+    m = (l + cp.k) % cp.Q.length,
     s = cp.shift[l][1],
     [ea] = D.bullets[cp.a].edge[l],
     [eb] = D.bullets[cp.b].edge[m],
     n = cp.P[l].length,
     [g, W, H] = fit($("scope")),
-    A = shade(null, cp.za, l, ea, ea + n),
-    B = shade(null, cp.zb, m, eb - s, eb - s + n),
+    A = shade(cp.za, l, ea, ea + n),
+    B = shade(cp.zb, m, eb - s, eb - s + n),
     h = H * cp.split;
   g.imageSmoothingQuality = "high";
   g.save();
@@ -1813,53 +1916,71 @@ function scope() {
   $("sig").innerHTML =
     `<line x1="0" x2="${w}" y1="60" y2="60" stroke="var(--line)"/><path d="${path(cp.P[l], 0)}" fill="none" stroke="var(--first)" stroke-width="2"/><path d="${path(cp.Q[m], s)}" fill="none" stroke="var(--second)" stroke-width="2"/>`;
 }
+/* bullets in the order of their barrels, whatever order they were fired in */
+const inOrder = () => D.barrels.flatMap((b) => b.shots).filter((i) => scores[i]);
 function matrix() {
-  const N = NB * NS,
-    [g, W, H] = fit($("mx")),
+  const list = inOrder(),
+    N = list.length,
+    [g, W] = fit($("mx")),
     o = 26,
     q = (W - o) / N,
-    col = getComputedStyle(document.body).color,
-    dark = css("--first");
+    ink = css("--ink"),
+    im = new ImageData(N, N),
+    [red, green, blue] = css("--first").match(/\d+/g),
+    small = Object.assign(document.createElement("canvas"), { width: N, height: N });
+  list.forEach((a, y) =>
+    list.forEach((b, x) => {
+      const r = find(a, b),
+        light = a === b || r !== r ? 0 : 0.05 + 0.95 * Math.max(0, Math.min(1, (r - 0.2) / 0.65));
+      im.data.set([red, green, blue, 255 * light], (y * N + x) * 4);
+    }),
+  );
+  small.getContext("2d").putImageData(im, 0, 0);
+  g.imageSmoothingEnabled = q < 1;
+  g.drawImage(small, o, o, N * q, N * q);
   g.font = "600 13px Inter,Arial,sans-serif";
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillStyle = col;
-  for (let b = 0; b < NB; b++) {
-    g.fillText(b + 1, o + (b + 0.5) * NS * q, 12);
-    g.fillText(b + 1, 12, o + (b + 0.5) * NS * q);
-  }
-  for (let a = 0; a < N; a++)
-    for (let b = 0; b < N; b++) {
-      if (a === b) continue;
-      const r = find(a, b);
-      g.globalAlpha = r === undefined ? 0 : 0.05 + 0.95 * Math.max(0, Math.min(1, (r - 0.2) / 0.65));
-      g.fillStyle = dark;
-      g.fillRect(o + b * q + 0.5, o + a * q + 0.5, q - 1, q - 1);
-    }
-  g.globalAlpha = 1;
+  g.fillStyle = ink;
   g.strokeStyle = css("--second");
-  g.lineWidth = 2;
-  for (let b = 0; b < NB; b++) g.strokeRect(o + b * NS * q, o + b * NS * q, NS * q, NS * q);
-  g.strokeStyle = col;
+  g.lineWidth = Math.min(2, q);
+  let from = 0,
+    labeled = 0;
+  D.barrels.forEach((b, n) => {
+    const size = b.shots.filter((i) => scores[i]).length * q,
+      at = o + from + size / 2;
+    if (!size) return;
+    g.strokeRect(o + from, o + from, size, size);
+    /* numbers are left out where they would touch */
+    if (at - labeled > 24 || !labeled) {
+      g.fillText(n + 1, at, 12);
+      g.fillText(n + 1, 12, at);
+      labeled = at;
+    }
+    from += size;
+  });
+  if (!cp.P) return;
+  g.strokeStyle = ink;
   g.lineWidth = 2.5;
+  const [x, y] = [list.indexOf(cp.a), list.indexOf(cp.b)];
   for (const [a, b] of [
-    [cp.a, cp.b],
-    [cp.b, cp.a],
+    [x, y],
+    [y, x],
   ])
     g.strokeRect(o + b * q, o + a * q, q, q);
 }
 $("mx").onclick = (e) => {
-  const r = $("mx").getBoundingClientRect(),
-    q = (r.width - 26) / (NB * NS),
-    b = Math.floor((e.clientX - r.left - 26) / q),
-    a = Math.floor((e.clientY - r.top - 26) / q);
-  if (a >= 0 && b >= 0 && a < NB * NS && b < NB * NS && a !== b) {
+  const list = inOrder(),
+    box = $("mx").getBoundingClientRect(),
+    q = (box.width - 26) / list.length,
+    b = list[Math.floor((e.clientX - box.left - 26) / q)],
+    a = list[Math.floor((e.clientY - box.top - 26) / q)];
+  if (a !== undefined && b !== undefined && a !== b) {
     pick(a, b);
     panel("cmp");
   }
 };
 for (const s of ["sa", "sb"]) {
-  for (let i = 0; i < NB * NS; i++) $(s).add(new Option(NAME(i), i));
   $(s).onchange = () => {
     const a = +$("sa").value,
       b = +$("sb").value;
@@ -1871,11 +1992,13 @@ for (const s of ["sa", "sb"]) {
   };
 }
 $("next").onclick = () => {
-  cp.land = (cp.land + 1) % 6;
+  if (!cp.P) return;
+  cp.land = (cp.land + 1) % cp.P.length;
   scope();
 };
 $("prev").onclick = () => {
-  cp.land = (cp.land + 5) % 6;
+  if (!cp.P) return;
+  cp.land = (cp.land + cp.P.length - 1) % cp.P.length;
   scope();
 };
 {
@@ -1894,67 +2017,270 @@ $("prev").onclick = () => {
   c.onpointermove = (e) => on && f(e);
   c.onpointerup = c.onpointercancel = () => (on = false);
 }
-/* what the finished set looks like as a whole */
+/* what the set looks like as a whole */
 function summary() {
   const same = [],
     other = [];
-  for (const [k, s] of score)
-    (Math.floor(Math.floor(k / 99) / NS) === Math.floor((k % 99) / NS) ? same : other).push(s);
-  for (const v of [same, other]) v.sort((x, y) => x - y);
-  const mid = (v) => v[v.length >> 1].toFixed(2),
-    top = other.at(-1);
-  $("sum").textContent =
-    `Same barrel, middle similarity ${mid(same)} over ${same.length} pairs. Different barrels, ${mid(other)} over ${other.length} pairs. ${same.filter((s) => s < top).length} same-barrel pairs score below the best different-barrel pair.`;
-  $("why").textContent =
-    `Each land is slid along its partner for the best fit, then the six correlations are averaged. In this set the middle value is ${mid(same)} for one barrel and ${mid(other)} for two.`;
+  let unlike = 0;
+  scores.forEach((row, b) =>
+    row.forEach((s, a) => {
+      if (s !== s) unlike++;
+      else (sameBarrel(a, b) ? same : other).push(s);
+    }),
+  );
+  const say = (v, who) => {
+    if (!v.length) return [];
+    v.sort((x, y) => x - y);
+    return [
+      `${who} barrel${who === "Same" ? "" : "s"}, middle similarity ${v[v.length >> 1].toFixed(2)} over ${many(v.length, "pair")}.`,
+    ];
+  };
+  const text = [...say(same, "Same"), ...say(other, "Different")];
+  if (same.length && other.length)
+    text.push(
+      `${many(same.filter((s) => s < other.at(-1)).length, "same-barrel pair")} below the best different-barrel pair.`,
+    );
+  if (unlike) text.push(`${many(unlike, "pair")} left blank, because the rifling is different.`);
+  $("sum").textContent = text.join(" ");
 }
-sim.onmessage = ({ data: m }) => {
-  if (m.kind === "barrel") {
-    D.barrels[m.index] = { width: Array.from(m.widths, (w) => Math.round(w / 4)) };
-    slot("barrel" + m.index).done(m.marks);
+
+/* the data panel: a drawer for each barrel, filled when it is opened */
+const make$ = (tag, more, ...inside) => {
+    const e = Object.assign(document.createElement(tag), more);
+    e.append(...inside);
+    return e;
+  },
+  button = (text, onclick, label = text) => {
+    const b = make$("button", { onclick, type: "button" }, text);
+    b.setAttribute("aria-label", label);
+    return b;
+  },
+  /* the same names as the command gives its files */
+  file = (i) => {
+    const pad = (n, l) => String(n + 1).padStart(l, "0"),
+      { barrel, shot } = D.bullets[i];
+    return `SIMULATED-barrel${pad(barrel, 3)}-shot${pad(shot, 2)}`;
+  },
+  at = (i) => place(D.bullets[i].barrel, D.bullets[i].shot),
+  onStage = (b, i) => {
+    if (st.busy) return;
+    if (!wide.matches) panel(null);
+    act(() => show(b, i));
+  };
+function addRow(n) {
+  const row = make$("details", {}, make$("summary"), make$("div"));
+  row.ontoggle = () => fillRow(n);
+  $("rows").append(row);
+}
+function fillRow(n) {
+  const row = $("rows").children[n],
+    { gun, shots } = D.barrels[n],
+    done = shots.filter((i) => scores[i]);
+  D.barrels[n].listed = done.length;
+  row.firstChild.replaceChildren(
+    make$("b", {}, `Barrel ${n + 1}`),
+    ` ${gun.name}, ${gun.cartridge}`,
+    make$("span", {}, many(done.length, "bullet")),
+  );
+  if (!row.open) return;
+  const table = make$(
+    "table",
+    {},
+    make$("caption", {}, `${gun.lands} lands, ${gun.twist} twist, bore ${gun.bore_mm} mm`),
+  );
+  for (const i of done) {
+    const b = D.bullets[i],
+      name = `Shot ${b.shot + 1}`;
+    table.append(
+      make$(
+        "tbody",
+        {},
+        make$(
+          "tr",
+          {},
+          make$(
+            "th",
+            { colSpan: 5, scope: "rowgroup" },
+            name,
+            button("Show", () => onStage(n, i), `Show ${NAME(i)}`),
+            button("All files", () => pack([i], file(i)), `Save all files of ${NAME(i)}`),
+          ),
+        ),
+        make$("tr", {}, ...["Land", "Made by", "Width", "Radius", "Scan"].map((t) => make$("th", {}, t))),
+        ...b.edge.map(([left, right], l) =>
+          make$(
+            "tr",
+            {},
+            ...[
+              l + 1,
+              `Barrel land ${((l + b.roll) % gun.lands) + 1}`,
+              `${(((right - left) * 4) / 1000).toFixed(3)} mm`,
+              `${b.curve[l].toFixed(2)} mm`,
+              button("X3P", () => saveLand(i, l), `Save ${NAME(i)}, land ${l + 1} as X3P`),
+            ].map((c) => make$("td", {}, c)),
+          ),
+        ),
+      ),
+    );
   }
-  if (m.kind === "bullet") {
-    D.bullets[m.index] = { roll: m.roll, edge: m.edges, curve: m.radii };
-    m.scores.forEach((s, a) => score.set(a * 99 + m.index, s));
-    slot("bullet" + m.index).done(m.heights);
-    if (cp.P && !$("all").hidden) matrix();
+  row.lastChild.replaceChildren(
+    button("Show barrel", () => onStage(n), `Show barrel ${n + 1}`),
+    ...(done.length
+      ? [button("Save all its bullets", () => pack(done, `SIMULATED-barrel${n + 1}`)), table]
+      : []),
+  );
+}
+const saveLand = (i, land) =>
+  sim.postMessage({ job: "land", place: at(i), land, name: `${file(i)}-land${land + 1}.x3p` });
+let work = null;
+function pack(list, name) {
+  if (work) return;
+  work = "pack";
+  sim.postMessage({ job: "archive", places: list.map(at), name: `${name}-seed${SEED}.zip` });
+  refresh();
+}
+const progress = (text) => ($("progress").textContent = text);
+/* many barrels and shots at once, without the show */
+async function bulk(gun, barrels, shots) {
+  if (work) return;
+  work = "bulk";
+  refresh();
+  const total = barrels * shots;
+  let made = 0;
+  for (let b = 0; b < barrels && work; b++) {
+    const n = addBarrel(gun);
+    for (let s = 0; s < shots && work; s++) {
+      const i = addShot(n);
+      await new Promise((done) => {
+        measured.set(i, done);
+        sim.postMessage({ job: "bullet", index: i, place: at(i), brief: true });
+      });
+      progress(`${++made} of ${many(total, "bullet")} made`);
+    }
   }
-  if (m.kind === "done") {
-    summary();
-    if (cp.P) matrix();
-  }
-  if (m.kind === "file") {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([m.bytes]));
-    a.download = `SIMULATED-set${SEED}-barrel${Math.floor(m.index / NS) + 1}-shot${(m.index % NS) + 1}-land${m.land + 1}.x3p`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1e4);
-  }
+  work = null;
+  progress(`${many(made, "bullet")} made.`);
+  refresh();
+}
+const measured = new Map();
+$("bulk").onsubmit = (e) => {
+  e.preventDefault();
+  bulk(
+    guns.find((g) => g.id === $("bgun").value),
+    +$("bbarrels").value,
+    +$("bshots").value,
+  );
 };
+$("stop").onclick = () => {
+  if (work === "pack") sim.postMessage({ job: "stop" });
+  work = null;
+};
+for (const b of document.querySelectorAll(".starter")) b.onclick = () => bulk(chosen(), 6, 4);
+$("zip").onclick = () => pack(inOrder(), "SIMULATED-bullets");
+$("csv").onclick = () => sim.postMessage({ job: "table", name: `SIMULATED-lands-seed${SEED}.csv` });
+
+/* redraws whatever is open, a few times a second at most */
+let due = 0;
+const refresh = () => {
+  due ||= setTimeout(() => {
+    due = 0;
+    const n = scores.length;
+    $("cmp").classList.toggle("empty", n < 2);
+    $("all").classList.toggle("empty", n < 2);
+    $("count").textContent =
+      `${many(D.barrels.length, "barrel")} and ${many(n, "bullet")}. ` +
+      (n
+        ? `All the files together take about ${size$(inOrder())}.`
+        : "Fire a barrel, or make many at once below.");
+    $("zip").disabled = $("csv").disabled = !n || !!work;
+    $("many").disabled = !!work;
+    $("stop").hidden = !work;
+    for (const b of document.querySelectorAll(".starter")) b.disabled = !!work;
+    if (n > 1 && !$("all").hidden) {
+      matrix();
+      summary();
+    }
+    if (!$("data").hidden) D.barrels.forEach((b, n) => b.listed !== b.shots.length && fillRow(n));
+  }, 150);
+};
+/* a Beretta land takes about 0.75 MB as an X3P file, and other lands in proportion to their width */
+const size$ = (list) => {
+  const mb = list.reduce((sum, i) => {
+    const { gun } = D.barrels[D.bullets[i].barrel];
+    return sum + (gun.lands * 0.79 * (640 + (gun.land_um - 1908.5) / 4)) / 640;
+  }, 0);
+  return mb < 1000 ? `${Math.round(mb)} MB` : `${(mb / 1000).toFixed(1)} GB`;
+};
+const heard = {
+  parameters(m) {
+    guns = m.guns;
+    for (const id of ["gun", "bgun"])
+      for (const cartridge of new Set(guns.map((g) => g.cartridge)))
+        $(id).append(
+          make$(
+            "optgroup",
+            { label: cartridge },
+            ...guns.filter((g) => g.cartridge === cartridge).map((g) => new Option(g.name, g.id)),
+          ),
+        );
+    start();
+  },
+  barrel(m) {
+    D.barrels[m.index].width = Array.from(m.widths, (w) => Math.round(w / 4));
+    arrived("barrel", m.index, m.heights);
+  },
+  bullet(m) {
+    Object.assign(D.bullets[m.index], { roll: m.roll, edge: m.edges, curve: m.radii });
+    if (m.scores) scores[m.index] = m.scores;
+    if (m.heights) arrived("bullet", m.index, m.heights);
+    measured.get(m.index)?.();
+    measured.delete(m.index);
+    refresh();
+  },
+  progress: ({ done, total }) => progress(`${done} of ${many(total, "bullet")} packed`),
+  file({ name, blob }) {
+    const a = make$("a", { href: URL.createObjectURL(blob), download: name });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 6e4);
+    packed(`Saved ${name}`);
+  },
+  stopped: () => packed("Stopped. Nothing was saved."),
+  problem({ text }) {
+    packed(text);
+    say("Something went wrong", text);
+  },
+};
+function packed(text) {
+  if (work === "pack") work = null;
+  progress(text);
+  refresh();
+}
+sim.onmessage = ({ data }) => heard[data.kind](data);
 sim.onerror = () =>
   say("The simulator did not start", "This page needs a browser with WebAssembly. Any current one has it.");
 $("set").textContent = SEED;
 $("fresh").onclick = () => (location.search = "?set=" + (1 + Math.floor(Math.random() * 999999)));
-$("save").onclick = () => sim.postMessage({ job: "save", index: st.shot, land: st.land });
-sim.postMessage({ job: "set", seed: SEED, barrels: NB, perBarrel: NS });
+$("save").onclick = () => saveLand(st.shot, st.land);
 const size = new ResizeObserver(() => {
   dirty = true;
-  if (cp.P) {
-    scope();
-    matrix();
-  }
+  if (cp.P && !$("cmp").hidden) scope();
+  refresh();
 });
 for (const i of ["gl", "scope", "mx"]) if ($(i)) size.observe($(i));
-(async () => {
-  if (gl) setCut(130);
-  else {
+async function start() {
+  if (!gl) {
     $("gl").remove();
     document.body.classList.add("flat");
     $("dock").append("This browser cannot draw the 3D view. Everything else still works.");
   }
-  bt = await gun(0);
+  if (guns.some((g) => g.id === QUERY.get("gun"))) $("gun").value = $("bgun").value = QUERY.get("gun");
+  addBarrel(chosen());
+  bt = await bore(0);
+  st.g = shapeOf(D.barrels[0].gun);
+  if (gl) setCut(130);
   ui();
   strip();
+  refresh();
   requestAnimationFrame(loop);
-  pick(0, 1);
-})();
+}
+sim.postMessage({ job: "parameters" });
