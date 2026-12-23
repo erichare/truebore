@@ -7,13 +7,13 @@
 **Make a virtual gun barrel, fire it, and get 3-D bullet scans with known answers.**
 
 [![CI](https://github.com/erichare/truebore/actions/workflows/ci.yml/badge.svg)](https://github.com/erichare/truebore/actions/workflows/ci.yml)
-[![Site](https://github.com/erichare/truebore/actions/workflows/pages.yml/badge.svg)](https://erichare.github.io/truebore/)
+[![Site](https://github.com/erichare/truebore/actions/workflows/pages.yml/badge.svg)](https://erichare.me/truebore/)
 [![Rust 1.89+](https://img.shields.io/badge/rust-1.89%2B-a9803e.svg)](https://www.rust-lang.org)
 [![License: MIT/Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-0e2a47.svg)](#license)
 
-[**Open the tool**](https://erichare.github.io/truebore/) · [**Docs**](https://erichare.github.io/truebore/docs.html) · [Rust reference](https://erichare.github.io/truebore/api/truebore/) · [Verity](https://verity.codes)
+[**Open the tool**](https://erichare.me/truebore/) · [**Docs**](https://erichare.me/truebore/docs.html) · [Rust reference](https://erichare.me/truebore/api/truebore/) · [Verity](https://verity.codes)
 
-<a href="https://erichare.github.io/truebore/"><img src="docs/assets/tool.jpg" alt="The Truebore tool, showing a simulated bullet beside a comparison microscope with two matching lands" width="840"></a>
+<a href="https://erichare.me/truebore/"><img src="docs/assets/tool.jpg" alt="The Truebore tool, showing a simulated bullet beside a comparison microscope with two matching lands" width="840"></a>
 
 [Quickstart](#quickstart) · [The tool](#the-tool) · [Settings](#settings) · [Rust library](#rust-library) · [Web API](#web-api) · [MCP server](#mcp-server) · [What to trust](#what-to-trust) · [Repo map](#repo-map)
 
@@ -43,7 +43,7 @@ These are the six lands of one bullet. Dark and light show slopes, as if lit fro
 
 ## The tool
 
-[**erichare.github.io/truebore**](https://erichare.github.io/truebore/) needs nothing installed. Watch a barrel being cut, open it up, fly down the bore, and fire it. Then put any two bullets under a comparison microscope and see the true answer. Each set has six barrels and 24 bullets, made live on your computer. Any land can be saved as an X3P file.
+[**erichare.me/truebore**](https://erichare.me/truebore/) needs nothing installed. Watch a barrel being cut, open it up, fly down the bore, and fire it. Then put any two bullets under a comparison microscope and see the true answer. Each set has six barrels and 24 bullets, made live on your computer. Any land can be saved as an X3P file.
 
 ## Settings
 
@@ -62,7 +62,7 @@ A barrel is described by 38 numbers. A new barrel takes all of them together fro
 | Base | 5 | The ragged strip at the base |
 | Scan | 7 | Noise, dirt, lost points and drift from the scanner |
 
-The [docs page](https://erichare.github.io/truebore/docs.html) walks through every one, with live pictures at its lowest and highest values and a slider between them.
+The [docs page](https://erichare.me/truebore/docs.html) walks through every one, with live pictures at its lowest and highest values and a slider between them.
 
 ## Rust library
 

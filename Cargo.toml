@@ -12,7 +12,7 @@ edition = "2021"
 rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/erichare/truebore"
-homepage = "https://erichare.github.io/truebore/"
+homepage = "https://erichare.me/truebore/"
 authors = ["Eric Hare"]
 
 [workspace.dependencies]

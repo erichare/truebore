@@ -38,7 +38,7 @@ async fn index() -> Json<Value> {
     Json(json!({
         "name": "Truebore",
         "version": env!("CARGO_PKG_VERSION"),
-        "documentation": "https://erichare.github.io/truebore/docs.html",
+        "documentation": "https://erichare.me/truebore/docs.html",
         "try": ["/v1/parameters", "/v1/barrels/2026/0", "/v1/bullets/2026/0/0", "/v1/bullets/2026/0/0/image.png"],
     }))
 }
